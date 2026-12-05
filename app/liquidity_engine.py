@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import datetime
+import math
 from typing import Any
 import numpy as np
 import pandas as pd
 
 from app.database import db
 from app.playbook_engine import is_valid_fno_symbol
+from app.ai_confluence_engine import score_setup_confluence
+
+
+_HTF_LEVELS_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 
 
 def get_available_liquidity_dates() -> list[str]:
@@ -15,13 +20,30 @@ def get_available_liquidity_dates() -> list[str]:
     now_ist = datetime.datetime.now(tz_ist)
     today_str = now_ist.date().isoformat()
     with db.connect() as conn:
+        # Query high-volume anchor symbol RELIANCE (takes <1ms via index)
         rows = conn.execute(
             """
             SELECT DISTINCT date(datetime(ts, 'unixepoch', '+05:30')) as dt 
-            FROM candles WHERE timeframe='5m' 
-            ORDER BY dt DESC LIMIT 20
+            FROM candles WHERE symbol='RELIANCE' AND timeframe IN ('5m', '1D')
+            ORDER BY ts DESC LIMIT 30
             """
         ).fetchall()
+        if not rows:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT date(datetime(ts, 'unixepoch', '+05:30')) as dt 
+                FROM candles WHERE timeframe='1D' 
+                ORDER BY dt DESC LIMIT 30
+                """
+            ).fetchall()
+        if not rows:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT date(datetime(ts, 'unixepoch', '+05:30')) as dt 
+                FROM candles WHERE timeframe='5m' 
+                ORDER BY ts DESC LIMIT 100
+                """
+            ).fetchall()
         dts = [r[0] for r in rows if r[0]]
         # Include today if it is a weekday (Monday-Friday) and not already present
         if now_ist.weekday() < 5 and today_str not in dts:
@@ -130,8 +152,15 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
     3. Layer 3 (100-Session Dynamic Swings): Nearest Unmitigated Pivots, 100D Macro High/Low & EQH/EQL
     4. Layer 4 (Institutional Option Chain): Max Call OI (Ceiling) & Max Put OI (Floor)
     """
+    global _HTF_LEVELS_CACHE
+    sym_u = symbol.upper()
+    date_str = str(target_date)[:10]
+    cache_key = (sym_u, date_str)
+    if cache_key in _HTF_LEVELS_CACHE:
+        return _HTF_LEVELS_CACHE[cache_key]
+
     if isinstance(target_date, str):
-        target_date = datetime.date.fromisoformat(target_date[:10])
+        target_date = datetime.date.fromisoformat(date_str)
 
     c1d = db.load_candles(symbol, "1D", 120)
     if not c1d or len(c1d) < 3:
@@ -180,12 +209,104 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
         max_call_oi = 0.0
         max_put_oi = 0.0
 
-    return {
+    # Layer 5: Institutional Milestone Round Strike Levels (Century / Milestone Anchors)
+    if cmp_px >= 10000:
+        round_step = 1000.0
+    elif cmp_px >= 3000:
+        round_step = 500.0
+    elif cmp_px >= 1000:
+        round_step = 100.0
+    elif cmp_px >= 300:
+        round_step = 50.0
+    else:
+        round_step = 10.0
+
+    round_ssl = math.floor(cmp_px / round_step) * round_step
+    round_bsl = math.ceil(cmp_px / round_step) * round_step
+
+    # Layer 6: Daily & Weekly Trend Direction (HTF Trend Filter)
+    c_hist = hist["close"]
+    ema20_d = float(c_hist.ewm(span=20, adjust=False).mean().iloc[-1])
+    sma50_d = float(c_hist.rolling(50, min_periods=min(10, len(c_hist))).mean().iloc[-1])
+    ema100_d = float(c_hist.ewm(span=100, adjust=False).mean().iloc[-1])
+
+    daily_bull = bool((cmp_px >= ema20_d) and (ema20_d >= sma50_d))
+    daily_bear = bool((cmp_px <= ema20_d) and (ema20_d <= sma50_d))
+    daily_trend = 1 if daily_bull else (-1 if daily_bear else 0)
+
+    weekly_bull = bool((cmp_px >= sma50_d) and (sma50_d >= ema100_d))
+    weekly_bear = bool((cmp_px <= sma50_d) and (sma50_d <= ema100_d))
+    weekly_trend = 1 if weekly_bull else (-1 if weekly_bear else 0)
+
+    htf_label = "STRONG_BULLISH" if (daily_trend == 1 and weekly_trend == 1) else (
+        "STRONG_BEARISH" if (daily_trend == -1 and weekly_trend == -1) else (
+            "BULLISH" if daily_trend == 1 else ("BEARISH" if daily_trend == -1 else "NEUTRAL")
+        )
+    )
+
+    # Layer 7: Camarilla Pivot Levels (R4 / S4 Institutional Breakout Boundaries)
+    d_rng = max(0.01, pdh - pdl)
+    cam_r4 = cmp_px + (d_rng * 0.55)
+    cam_r3 = cmp_px + (d_rng * 0.275)
+    cam_s3 = cmp_px - (d_rng * 0.275)
+    cam_s4 = cmp_px - (d_rng * 0.55)
+    cam_r5 = cam_r4 + 1.168 * (cam_r4 - cam_r3)
+    cam_s5 = cam_s4 - 1.168 * (cam_s3 - cam_s4)
+
+    # Confluence Check for R4 / S4 with Option Wall or Major S&R (<= 0.7%)
+    is_r4_confluent = False
+    r4_confluence_anchor = ""
+    if max_call_oi > 0 and abs(cam_r4 - max_call_oi) / max_call_oi <= 0.007:
+        is_r4_confluent = True
+        r4_confluence_anchor = f"Max Call OI (₹{max_call_oi:,.0f})"
+    elif pdh > 0 and abs(cam_r4 - pdh) / pdh <= 0.007:
+        is_r4_confluent = True
+        r4_confluence_anchor = f"PDH (₹{pdh:,.2f})"
+    elif pwh > 0 and abs(cam_r4 - pwh) / pwh <= 0.007:
+        is_r4_confluent = True
+        r4_confluence_anchor = f"PWH (₹{pwh:,.2f})"
+    elif swing_bsl_20d > 0 and abs(cam_r4 - swing_bsl_20d) / swing_bsl_20d <= 0.007:
+        is_r4_confluent = True
+        r4_confluence_anchor = f"20D Swing High (₹{swing_bsl_20d:,.2f})"
+
+    is_s4_confluent = False
+    s4_confluence_anchor = ""
+    if max_put_oi > 0 and abs(cam_s4 - max_put_oi) / max_put_oi <= 0.007:
+        is_s4_confluent = True
+        s4_confluence_anchor = f"Max Put OI (₹{max_put_oi:,.0f})"
+    elif pdl > 0 and abs(cam_s4 - pdl) / pdl <= 0.007:
+        is_s4_confluent = True
+        s4_confluence_anchor = f"PDL (₹{pdl:,.2f})"
+    elif pwl > 0 and abs(cam_s4 - pwl) / pwl <= 0.007:
+        is_s4_confluent = True
+        s4_confluence_anchor = f"PWL (₹{pwl:,.2f})"
+    elif swing_ssl_20d > 0 and abs(cam_s4 - swing_ssl_20d) / swing_ssl_20d <= 0.007:
+        is_s4_confluent = True
+        s4_confluence_anchor = f"20D Swing Low (₹{swing_ssl_20d:,.2f})"
+
+    res = {
         "symbol": symbol,
         "daily_bsl": round(pdh, 2),
         "daily_ssl": round(pdl, 2),
         "weekly_bsl": round(pwh, 2),
         "weekly_ssl": round(pwl, 2),
+        "daily_trend": daily_trend,
+        "weekly_trend": weekly_trend,
+        "daily_ema20": round(ema20_d, 2),
+        "daily_sma50": round(sma50_d, 2),
+        "htf_trend_label": htf_label,
+        "camarilla_r4": round(cam_r4, 2),
+        "camarilla_s4": round(cam_s4, 2),
+        "camarilla_r3": round(cam_r3, 2),
+        "camarilla_s3": round(cam_s3, 2),
+        "camarilla_r5": round(cam_r5, 2),
+        "camarilla_s5": round(cam_s5, 2),
+        "is_r4_confluent": is_r4_confluent,
+        "is_s4_confluent": is_s4_confluent,
+        "r4_confluence_anchor": r4_confluence_anchor,
+        "s4_confluence_anchor": s4_confluence_anchor,
+        "daily_sma50": round(sma50_d, 2),
+        "htf_trend_label": htf_label,
         "swing_bsl_20d": round(swing_bsl_20d, 2),
         "swing_ssl_20d": round(swing_ssl_20d, 2),
         "swing_bsl_100d": round(swing_bsl_100d, 2),
@@ -198,7 +319,12 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
         "eql": round(eql, 2) if eql else None,
         "max_call_oi": round(max_call_oi, 2) if max_call_oi > 0 else None,
         "max_put_oi": round(max_put_oi, 2) if max_put_oi > 0 else None,
+        "round_ssl": round(round_ssl, 2) if round_ssl > 0 else None,
+        "round_bsl": round(round_bsl, 2) if round_bsl > 0 else None,
+        "round_step": round_step,
     }
+    _HTF_LEVELS_CACHE[cache_key] = res
+    return res
 
 
 def identify_candle_pattern(bar: pd.Series, prev_bar: pd.Series | None = None) -> str:
@@ -351,20 +477,44 @@ def scan_point_in_time_liquidity_setups(
     start_epoch = int(start_dt.timestamp())
     end_epoch = int(end_dt.timestamp())
 
+    from collections import defaultdict
     with db.connect() as conn:
         cursor = conn.cursor()
+        cursor.execute("CREATE TABLE IF NOT EXISTS futures_5m_oi (symbol TEXT, ts INTEGER, fut_oi REAL, PRIMARY KEY (symbol, ts))")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_candles_tf_ts ON candles (timeframe, ts)")
         cursor.execute(
             """
-            SELECT DISTINCT symbol FROM candles 
-            WHERE timeframe = '5m' AND ts >= ? AND ts <= ?
+            SELECT c.symbol, c.ts, c.open, c.high, c.low, c.close, c.volume, 
+                   COALESCE(f.fut_oi, c.oi, 0.0) as oi
+            FROM candles c
+            LEFT JOIN futures_5m_oi f ON f.symbol = c.symbol AND f.ts = c.ts
+            WHERE c.timeframe = '5m' AND c.ts >= ? AND c.ts <= ?
+            ORDER BY c.symbol, c.ts ASC
             """,
             (start_epoch, end_epoch),
         )
-        symbols = [r[0] for r in cursor.fetchall() if is_valid_fno_symbol(r[0])]
+        all_bars = cursor.fetchall()
+
+    bars_by_symbol: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in all_bars:
+        sym = r[0]
+        if is_valid_fno_symbol(sym):
+            bars_by_symbol[sym].append({
+                "ts": r[1],
+                "open": r[2],
+                "high": r[3],
+                "low": r[4],
+                "close": r[5],
+                "volume": r[6],
+                "oi": r[7] if len(r) > 7 else 0.0,
+            })
 
     setups: list[dict[str, Any]] = []
 
-    for sym in symbols:
+    for sym, c5_rows in bars_by_symbol.items():
+        if len(c5_rows) < 2:
+            continue
+
         levels = get_htf_liquidity_levels(sym, trade_date)
         if not levels:
             continue
@@ -385,21 +535,10 @@ def scan_point_in_time_liquidity_setups(
         eql = levels.get("eql")
         max_ce = levels.get("max_call_oi")
         max_pe = levels.get("max_put_oi")
+        round_ssl = levels.get("round_ssl")
+        round_bsl = levels.get("round_bsl")
 
-        with db.connect() as conn:
-            c5_rows = conn.execute(
-                """
-                SELECT ts, open, high, low, close, volume FROM candles 
-                WHERE symbol = ? AND timeframe = '5m' AND ts >= ? AND ts <= ?
-                ORDER BY ts ASC
-                """,
-                (sym, start_epoch, end_epoch),
-            ).fetchall()
-
-        if len(c5_rows) < 2:
-            continue
-
-        df5 = pd.DataFrame([dict(r) for r in c5_rows])
+        df5 = pd.DataFrame(c5_rows)
         df5["datetime"] = pd.to_datetime(df5["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata")
         df5["hhmm"] = df5["datetime"].dt.strftime("%H:%M")
 
@@ -435,36 +574,60 @@ def scan_point_in_time_liquidity_setups(
             b_close = float(bar["close"])
             b_vwap = float(bar["vwap"])
 
+            # Helper functions to detect single-bar or multi-bar cluster sweeps coming from outside the level
+            def is_ssl_swept(lvl_val: float | None, tol: float = 1.0025) -> bool:
+                if not lvl_val:
+                    return False
+                if bar["low"] <= lvl_val * tol and prev_bar["low"] > lvl_val * tol:
+                    return True
+                if bar["low"] <= lvl_val * tol or prev_bar["low"] <= lvl_val * tol:
+                    prior = df5.iloc[max(0, i - 4) : i]["low"]
+                    return len(prior) > 0 and float(prior.max()) > lvl_val * tol
+                return False
+
+            def is_bsl_swept(lvl_val: float | None, tol: float = 0.9975) -> bool:
+                if not lvl_val:
+                    return False
+                if bar["high"] >= lvl_val * tol and prev_bar["high"] < lvl_val * tol:
+                    return True
+                if bar["high"] >= lvl_val * tol or prev_bar["high"] >= lvl_val * tol:
+                    prior = df5.iloc[max(0, i - 4) : i]["high"]
+                    return len(prior) > 0 and float(prior.min()) < lvl_val * tol
+                return False
+
             # ==========================================================
             # SETUP 1: BSL Sweep & Reversal (SHORT)
-            # Must not be runaway gap up and not extended > 0.4% above VWAP
+            # Must not be runaway gap up and not extended > 1.2% above VWAP
             # ==========================================================
             swept_bsl = None
-            if not is_deep_gap_up and b_close <= (b_vwap * 1.004):
-                if eqh and bar["high"] >= eqh and prev_bar["high"] < eqh:
+            if not is_deep_gap_up and b_close <= (b_vwap * 1.012):
+                if is_bsl_swept(eqh):
                     swept_bsl = (f"Major EQH Sweep (₹{eqh:,.2f})", eqh)
-                elif max_ce and bar["high"] >= max_ce and prev_bar["high"] < max_ce:
+                elif is_bsl_swept(max_ce):
                     swept_bsl = (f"Max Call OI Sweep (₹{max_ce:,.0f})", max_ce)
-                elif major_bsl and bar["high"] >= major_bsl and prev_bar["high"] < major_bsl:
+                elif is_bsl_swept(round_bsl):
+                    swept_bsl = (f"Major Milestone Round BSL (₹{round_bsl:,.0f})", round_bsl)
+                elif is_bsl_swept(major_bsl):
                     swept_bsl = (f"{major_bsl_desc} Sweep (₹{major_bsl:,.2f})", major_bsl)
-                elif s100h > pwh and bar["high"] >= s100h and prev_bar["high"] < s100h:
+                elif s100h > pwh and is_bsl_swept(s100h):
                     swept_bsl = (f"100D Macro High Sweep (₹{s100h:,.2f})", s100h)
-                elif s20h > pwh and bar["high"] >= s20h and prev_bar["high"] < s20h:
+                elif s20h > pwh and is_bsl_swept(s20h):
                     swept_bsl = (f"20D Swing BSL Sweep (₹{s20h:,.2f})", s20h)
-                elif bar["high"] >= pwh and prev_bar["high"] < pwh:
+                elif is_bsl_swept(pwh):
                     swept_bsl = ("Weekly BSL (PWH)", pwh)
-                elif bar["high"] >= pdh and prev_bar["high"] < pdh:
+                elif is_bsl_swept(pdh):
                     swept_bsl = ("Daily BSL (PDH)", pdh)
 
             if swept_bsl:
                 lvl_name, lvl_px = swept_bsl
                 # Institutional Reversal Confirmation:
-                # Must have upper rejection wick >= 20% AND either:
-                # 1. Bearish Red body closing in bottom half below level, OR
-                # 2. Next bar confirms by closing below the sweep bar's low.
-                is_rejection = (b_upper_wick / b_rng >= 0.20) and (
-                    (bar["close"] <= bar["open"] and bar["close"] <= bar["low"] + 0.55 * b_rng and bar["close"] < lvl_px)
-                    or (next_bar is not None and next_bar["close"] < bar["low"])
+                # 1. Bearish Red body closing in bottom half with upper rejection wick, OR
+                # 2. Next bar confirms by closing below the sweep bar's low, OR
+                # 3. Solid Bearish Displacement body (>= 55% of range) closing below level.
+                is_rejection = (
+                    (b_upper_wick / b_rng >= 0.20 and bar["close"] <= bar["open"] and bar["close"] <= bar["low"] + 0.55 * b_rng and bar["close"] < lvl_px)
+                    or (next_bar is not None and next_bar["close"] < bar["low"] and next_bar["close"] < lvl_px)
+                    or (bar["close"] < bar["open"] and (bar["open"] - bar["close"]) / b_rng >= 0.55 and bar["close"] < lvl_px)
                 )
                 if is_rejection:
                     entry_px = round(float(next_bar["open"]) if next_bar is not None else float(bar["close"]), 2)
@@ -472,7 +635,7 @@ def scan_point_in_time_liquidity_setups(
                     entry_bar_idx = (i + 1) if has_next else i
                     sl_px = round(float(bar["high"]) + max(0.5, entry_px * 0.0025), 2)
                     # Nearest Underlying Barrier Rule:
-                    underlying_barriers = [p for p in [max_pe, major_ssl, eql, pwl, pdl] if p and p < entry_px * 0.998]
+                    underlying_barriers = [p for p in [max_pe, round_ssl, major_ssl, eql, pwl, pdl] if p and p < entry_px * 0.998]
                     target_px = round(max(underlying_barriers) if underlying_barriers else (pdl if "Daily" in lvl_name else pwl), 2)
                     risk_pts = round(sl_px - entry_px, 2)
                     reward_pts = round(entry_px - target_px, 2)
@@ -484,6 +647,7 @@ def scan_point_in_time_liquidity_setups(
                         pat_name = identify_candle_pattern(bar, prev_bar)
                         rvol_val = round(float(bar["rvol"]), 1)
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
+                        ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "SHORT")
 
                         setups.append({
                             "symbol": sym,
@@ -504,6 +668,20 @@ def scan_point_in_time_liquidity_setups(
                             "candle_pattern": pat_name,
                             "volume_signature": vol_sig,
                             "notes": f"Swept {lvl_name} ₹{lvl_px} with {pat_name}. Target Opposite SSL.",
+                            "ai_score": ai_conf["confluence_score"],
+                            "ai_grade": ai_conf["confidence_grade"],
+                            "ai_verdict": ai_conf["verdict"],
+                            "ai_drivers": ai_conf["key_drivers"],
+                            "t1_location_state": ai_conf.get("t1_location_state", "UNKNOWN"),
+                            "t1_location_summary": ai_conf.get("t1_location_summary", ""),
+                            "air_pocket_headroom_pct": ai_conf.get("air_pocket_headroom_pct", 0.0),
+                            "m5_archetype": ai_conf.get("m5_archetype", "NORMAL_ROTATION"),
+                            "m5_archetype_score": ai_conf.get("m5_archetype_score", 0.0),
+                            "fut_buildup": ai_conf.get("fut_buildup", "NEUTRAL"),
+                            "fut_oi_change_pct": ai_conf.get("fut_oi_change_pct", 0.0),
+                            "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
+                            "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
+                            "oi_confirmed": ai_conf.get("oi_confirmed", True),
                             **outcome_info,
                         })
                         found_for_sym = True
@@ -511,34 +689,37 @@ def scan_point_in_time_liquidity_setups(
 
             # ==========================================================
             # SETUP 2: SSL Sweep & Reversal (LONG)
-            # Must not be runaway gap down and not extended > 0.4% below VWAP (knife catch)
+            # Must not be runaway gap down and not extended > 1.2% below VWAP (knife catch)
             # ==========================================================
             swept_ssl = None
-            if not is_deep_gap_down and b_close >= (b_vwap * 0.996):
-                if eql and bar["low"] <= eql and prev_bar["low"] > eql:
+            if not is_deep_gap_down and b_close >= (b_vwap * 0.988):
+                if is_ssl_swept(eql):
                     swept_ssl = (f"Major EQL Sweep (₹{eql:,.2f})", eql)
-                elif max_pe and bar["low"] <= max_pe and prev_bar["low"] > max_pe:
+                elif is_ssl_swept(max_pe):
                     swept_ssl = (f"Max Put OI Sweep (₹{max_pe:,.0f})", max_pe)
-                elif major_ssl and bar["low"] <= major_ssl and prev_bar["low"] > major_ssl:
+                elif is_ssl_swept(round_ssl):
+                    swept_ssl = (f"Major Milestone Round SSL (₹{round_ssl:,.0f})", round_ssl)
+                elif is_ssl_swept(major_ssl):
                     swept_ssl = (f"{major_ssl_desc} Sweep (₹{major_ssl:,.2f})", major_ssl)
-                elif s100l < pwl and bar["low"] <= s100l and prev_bar["low"] > s100l:
+                elif s100l < pwl and is_ssl_swept(s100l):
                     swept_ssl = (f"100D Macro Low Sweep (₹{s100l:,.2f})", s100l)
-                elif s20l < pwl and bar["low"] <= s20l and prev_bar["low"] > s20l:
+                elif s20l < pwl and is_ssl_swept(s20l):
                     swept_ssl = (f"20D Swing SSL Sweep (₹{s20l:,.2f})", s20l)
-                elif bar["low"] <= pwl and prev_bar["low"] > pwl:
+                elif is_ssl_swept(pwl):
                     swept_ssl = ("Weekly SSL (PWL)", pwl)
-                elif bar["low"] <= pdl and prev_bar["low"] > pdl:
+                elif is_ssl_swept(pdl):
                     swept_ssl = ("Daily SSL (PDL)", pdl)
 
             if swept_ssl:
                 lvl_name, lvl_px = swept_ssl
                 # Institutional Reversal Confirmation:
-                # Must have lower rejection wick >= 20% AND either:
-                # 1. Bullish Green body closing in top half above level, OR
-                # 2. Next bar confirms by closing above the sweep bar's high.
-                is_rejection = (b_lower_wick / b_rng >= 0.20) and (
-                    (bar["close"] >= bar["open"] and bar["close"] >= bar["low"] + 0.45 * b_rng and bar["close"] > lvl_px)
-                    or (next_bar is not None and next_bar["close"] > bar["high"])
+                # 1. Bullish Green body closing in top half with lower rejection wick, OR
+                # 2. Next bar confirms by closing above the sweep bar's high, OR
+                # 3. Solid Bullish Displacement body (>= 55% of range) closing above level.
+                is_rejection = (
+                    (b_lower_wick / b_rng >= 0.20 and bar["close"] >= bar["open"] and bar["close"] >= bar["low"] + 0.45 * b_rng and bar["close"] > lvl_px)
+                    or (next_bar is not None and next_bar["close"] > bar["high"] and next_bar["close"] > lvl_px)
+                    or (bar["close"] > bar["open"] and (bar["close"] - bar["open"]) / b_rng >= 0.55 and bar["close"] > lvl_px)
                 )
                 if is_rejection:
                     entry_px = round(float(next_bar["open"]) if next_bar is not None else float(bar["close"]), 2)
@@ -546,13 +727,8 @@ def scan_point_in_time_liquidity_setups(
                     entry_bar_idx = (i + 1) if has_next else i
                     sl_px = round(float(bar["low"]) - max(0.5, entry_px * 0.0025), 2)
                     # Nearest Overhead Barrier Rule:
-                    overhead_barriers = [p for p in [max_ce, major_bsl, eqh, pwh, pdh] if p and p > entry_px * 1.002]
+                    overhead_barriers = [p for p in [max_ce, round_bsl, major_bsl, eqh, pwh, pdh] if p and p > entry_px * 1.002]
                     target_px = round(min(overhead_barriers) if overhead_barriers else (pdh if "Daily" in lvl_name else pwh), 2)
-                    risk_pts = round(entry_px - sl_px, 2)
-                    reward_pts = round(target_px - entry_px, 2)
-                    entry_bar_idx = (i + 1) if has_next else i
-                    sl_px = round(float(bar["low"]) - max(0.5, entry_px * 0.0025), 2)
-                    target_px = round(pdh if "Daily" in lvl_name else pwh, 2)
                     risk_pts = round(entry_px - sl_px, 2)
                     reward_pts = round(target_px - entry_px, 2)
 
@@ -563,6 +739,7 @@ def scan_point_in_time_liquidity_setups(
                         pat_name = identify_candle_pattern(bar, prev_bar)
                         rvol_val = round(float(bar["rvol"]), 1)
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
+                        ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "LONG")
 
                         setups.append({
                             "symbol": sym,
@@ -583,6 +760,20 @@ def scan_point_in_time_liquidity_setups(
                             "candle_pattern": pat_name,
                             "volume_signature": vol_sig,
                             "notes": f"Swept {lvl_name} ₹{lvl_px} with {pat_name}. Target Opposite BSL.",
+                            "ai_score": ai_conf["confluence_score"],
+                            "ai_grade": ai_conf["confidence_grade"],
+                            "ai_verdict": ai_conf["verdict"],
+                            "ai_drivers": ai_conf["key_drivers"],
+                            "t1_location_state": ai_conf.get("t1_location_state", "UNKNOWN"),
+                            "t1_location_summary": ai_conf.get("t1_location_summary", ""),
+                            "air_pocket_headroom_pct": ai_conf.get("air_pocket_headroom_pct", 0.0),
+                            "m5_archetype": ai_conf.get("m5_archetype", "NORMAL_ROTATION"),
+                            "m5_archetype_score": ai_conf.get("m5_archetype_score", 0.0),
+                            "fut_buildup": ai_conf.get("fut_buildup", "NEUTRAL"),
+                            "fut_oi_change_pct": ai_conf.get("fut_oi_change_pct", 0.0),
+                            "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
+                            "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
+                            "oi_confirmed": ai_conf.get("oi_confirmed", True),
                             **outcome_info,
                         })
                         found_for_sym = True
@@ -635,6 +826,7 @@ def scan_point_in_time_liquidity_setups(
                             r_rvol = round(float(r_bar["rvol"]), 1)
                             bk_rvol = round(float(bar["rvol"]), 1)
                             vol_sig = f"Dry Retest ({r_rvol}x vs Bk {bk_rvol}x)" if r_rvol <= bk_rvol else f"RVOL {r_rvol}x"
+                            ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "SHORT")
 
                             setups.append({
                                 "symbol": sym,
@@ -655,6 +847,20 @@ def scan_point_in_time_liquidity_setups(
                                 "candle_pattern": pat_name,
                                 "volume_signature": vol_sig,
                                 "notes": f"Clean breakdown below {lvl_name} ₹{lvl_px} + {pat_name} retest.",
+                                "ai_score": ai_conf["confluence_score"],
+                                "ai_grade": ai_conf["confidence_grade"],
+                                "ai_verdict": ai_conf["verdict"],
+                                "ai_drivers": ai_conf["key_drivers"],
+                                "t1_location_state": ai_conf.get("t1_location_state", "UNKNOWN"),
+                                "t1_location_summary": ai_conf.get("t1_location_summary", ""),
+                                "air_pocket_headroom_pct": ai_conf.get("air_pocket_headroom_pct", 0.0),
+                                "m5_archetype": ai_conf.get("m5_archetype", "NORMAL_ROTATION"),
+                                "m5_archetype_score": ai_conf.get("m5_archetype_score", 0.0),
+                                "fut_buildup": ai_conf.get("fut_buildup", "NEUTRAL"),
+                                "fut_oi_change_pct": ai_conf.get("fut_oi_change_pct", 0.0),
+                                "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
+                                "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
+                                "oi_confirmed": ai_conf.get("oi_confirmed", True),
                                 **outcome_info,
                             })
                             found_for_sym = True
@@ -706,6 +912,7 @@ def scan_point_in_time_liquidity_setups(
                             r_rvol = round(float(r_bar["rvol"]), 1)
                             bk_rvol = round(float(bar["rvol"]), 1)
                             vol_sig = f"Dry Retest ({r_rvol}x vs Bk {bk_rvol}x)" if r_rvol <= bk_rvol else f"RVOL {r_rvol}x"
+                            ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "LONG")
 
                             setups.append({
                                 "symbol": sym,
@@ -726,6 +933,20 @@ def scan_point_in_time_liquidity_setups(
                                 "candle_pattern": pat_name,
                                 "volume_signature": vol_sig,
                                 "notes": f"Clean breakout above {lvl_name} ₹{lvl_px} + {pat_name} retest.",
+                                "ai_score": ai_conf["confluence_score"],
+                                "ai_grade": ai_conf["confidence_grade"],
+                                "ai_verdict": ai_conf["verdict"],
+                                "ai_drivers": ai_conf["key_drivers"],
+                                "t1_location_state": ai_conf.get("t1_location_state", "UNKNOWN"),
+                                "t1_location_summary": ai_conf.get("t1_location_summary", ""),
+                                "air_pocket_headroom_pct": ai_conf.get("air_pocket_headroom_pct", 0.0),
+                                "m5_archetype": ai_conf.get("m5_archetype", "NORMAL_ROTATION"),
+                                "m5_archetype_score": ai_conf.get("m5_archetype_score", 0.0),
+                                "fut_buildup": ai_conf.get("fut_buildup", "NEUTRAL"),
+                                "fut_oi_change_pct": ai_conf.get("fut_oi_change_pct", 0.0),
+                                "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
+                                "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
+                                "oi_confirmed": ai_conf.get("oi_confirmed", True),
                                 **outcome_info,
                             })
                             found_for_sym = True
@@ -788,6 +1009,7 @@ def scan_point_in_time_liquidity_setups(
                 lvl_name, lvl_px, direction, l_kind, pct_dist = approaching
                 pat_name = identify_candle_pattern(last_bar, prev_last_bar)
                 rvol_val = round(float(last_bar.get("rvol", 1.0)), 1)
+                ai_conf = score_setup_confluence(df5, len(df5) - 1, levels, direction)
 
                 setups.append({
                     "symbol": sym,
@@ -808,6 +1030,20 @@ def scan_point_in_time_liquidity_setups(
                     "candle_pattern": pat_name,
                     "volume_signature": f"Live RVOL {rvol_val}x",
                     "notes": f"Price within {pct_dist}% of {lvl_name} ₹{lvl_px}. Pattern: {pat_name}.",
+                    "ai_score": ai_conf["confluence_score"],
+                    "ai_grade": ai_conf["confidence_grade"],
+                    "ai_verdict": ai_conf["verdict"],
+                    "ai_drivers": ai_conf["key_drivers"],
+                    "t1_location_state": ai_conf.get("t1_location_state", "UNKNOWN"),
+                    "t1_location_summary": ai_conf.get("t1_location_summary", ""),
+                    "air_pocket_headroom_pct": ai_conf.get("air_pocket_headroom_pct", 0.0),
+                    "m5_archetype": ai_conf.get("m5_archetype", "NORMAL_ROTATION"),
+                    "m5_archetype_score": ai_conf.get("m5_archetype_score", 0.0),
+                    "fut_buildup": ai_conf.get("fut_buildup", "NEUTRAL"),
+                    "fut_oi_change_pct": ai_conf.get("fut_oi_change_pct", 0.0),
+                    "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
+                    "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
+                    "oi_confirmed": ai_conf.get("oi_confirmed", True),
                     "outcome": "APPROACHING",
                     "outcome_label": f"⚡ Proximity Alert ({pct_dist}% away)" if is_today else f"⚡ EOD Proximity ({pct_dist}% away)",
                     "outcome_badge": "badge-approaching",

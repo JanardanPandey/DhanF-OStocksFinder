@@ -1075,6 +1075,52 @@ dialog.chart-dialog .setup-detail-box {
   font-weight: 700;
 }
 
+/* AI 360-Degree Confluence Badges */
+.badge-ai-a-plus {
+  background: rgba(16, 185, 129, 0.25);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.75);
+  font-size: 0.72rem;
+  font-weight: 700;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.25);
+}
+
+.badge-ai-a {
+  background: rgba(56, 189, 248, 0.22);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.badge-ai-b {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.badge-ai-c {
+  background: rgba(148, 163, 184, 0.15);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.driver-pill {
+  display: inline-block;
+  background: rgba(56, 189, 248, 0.10);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  padding: 2px 7px;
+  margin: 2px 3px 2px 0;
+  line-height: 1.3;
+}
+
 /* Time Pill */
 .time-pill {
   font-family: monospace;
@@ -1210,3 +1256,697 @@ dialog.quick-token-dialog {
 }
 
 
+
+/* =========================================================
+   TradeFinder.in & OrderBlock.com Authentic UI Layouts
+   ========================================================= */
+
+/* Shared Split Board */
+.split-board-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+@media (max-width: 960px) {
+  .split-board-2col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.board-col {
+  background: rgba(18, 24, 36, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem;
+}
+.board-col-bull {
+  border-top: 3px solid var(--bull);
+}
+.board-col-bear {
+  border-top: 3px solid var(--bear);
+}
+.board-col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.board-col-header h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+/* TradeFinder Sentimental Dial + Boost Cards */
+.tf-top-strip {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+@media (max-width: 820px) {
+  .tf-top-strip {
+    grid-template-columns: 1fr;
+  }
+}
+.tf-dial-card {
+  background: linear-gradient(145deg, rgba(24, 32, 48, 0.95), rgba(14, 19, 30, 0.95));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.tf-dial-arc {
+  position: relative;
+  width: 150px;
+  height: 78px;
+  overflow: hidden;
+  margin: 0.35rem 0 0.25rem;
+}
+.tf-dial-arc::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 150px 150px 0 0;
+  background: conic-gradient(from 270deg at 50% 100%, #ef4444 0deg 60deg, #f59e0b 60deg 120deg, #10b981 120deg 180deg);
+  -webkit-mask: radial-gradient(farthest-side at 50% 100%, transparent 62%, #000 63%);
+  mask: radial-gradient(farthest-side at 50% 100%, transparent 62%, #000 63%);
+}
+.tf-dial-needle {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 3px;
+  height: 62px;
+  background: #f8fafc;
+  border-radius: 2px;
+  transform-origin: bottom center;
+  transform: translateX(-50%) rotate(0deg);
+  transition: transform 0.5s ease;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+}
+.tf-dial-center {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f8fafc;
+  transform: translateX(-50%);
+}
+
+.tf-boost-card {
+  background: rgba(24, 32, 48, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.6rem;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+  cursor: pointer;
+}
+.tf-boost-card:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  transform: translateY(-1px);
+}
+.tf-boost-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.tf-rf-pill {
+  font-weight: 700;
+  font-size: 0.78rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.tf-rf-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin: 0.45rem 0;
+}
+.tf-rf-fill-bull {
+  height: 100%;
+  background: linear-gradient(90deg, #059669, #34d399);
+  border-radius: 999px;
+}
+.tf-rf-fill-bear {
+  height: 100%;
+  background: linear-gradient(90deg, #dc2626, #f87171);
+  border-radius: 999px;
+}
+.tf-boost-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* OrderBlock.com Market X-Ray + Liquidity Board + Popup Inspector */
+.ob-xray-card {
+  background: rgba(14, 19, 30, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+.ob-xray-stage {
+  position: relative;
+  height: 92px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(148, 163, 184, 0.04) 50%, rgba(239, 68, 68, 0.08) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  margin-top: 0.5rem;
+  overflow: hidden;
+}
+.ob-xray-zero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed rgba(148, 163, 184, 0.35);
+}
+.ob-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+.ob-dot:hover {
+  transform: translate(-50%, -50%) scale(1.7);
+  z-index: 5;
+}
+.ob-dot-bull { background: #10b981; }
+.ob-dot-bear { background: #ef4444; }
+.ob-dot-chop { background: #64748b; opacity: 0.5; }
+.ob-dot-top {
+  width: 11px;
+  height: 11px;
+  box-shadow: 0 0 0 2px #0b0f17, 0 0 0 4px #fbbf24;
+  z-index: 3;
+}
+
+.ob-workspace {
+  display: grid;
+  grid-template-columns: 1.25fr 0.95fr;
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .ob-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ob-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.58rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(24, 32, 48, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  margin-bottom: 0.45rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.ob-pick-row:hover,
+.ob-pick-row.active {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.ob-inspector {
+  background: linear-gradient(160deg, rgba(22, 30, 46, 0.96), rgba(12, 17, 27, 0.98));
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 12px;
+  padding: 1rem;
+  position: sticky;
+  top: 1rem;
+}
+.ob-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0.75rem 0;
+}
+.ob-kv {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+}
+.ob-kv span {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.ob-kv strong {
+  font-size: 0.92rem;
+}
+.ob-ladder {
+  background: rgba(11, 15, 23, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+  margin: 0.75rem 0;
+  font-size: 0.78rem;
+}
+.ob-ladder-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+.ob-ladder-row:last-child {
+  border-bottom: none;
+}
+
+/* TradeFinder Sector Scope + Breakout Beacon + Sentiment Bar */
+.tf-sentiment-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.55);
+  overflow: hidden;
+  margin-top: 0.45rem;
+}
+.tf-sentiment-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #059669, #34d399);
+  transition: width 0.4s ease;
+}
+
+.tf-sector-card {
+  background: rgba(14, 19, 30, 0.9);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+.tf-sector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+.tf-sector-chip {
+  background: rgba(24, 32, 48, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  padding: 0.55rem 0.7rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.tf-sector-chip:hover,
+.tf-sector-chip.active {
+  border-color: #38bdf8;
+  transform: translateY(-1px);
+  background: rgba(56, 189, 248, 0.1);
+}
+.tf-sector-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  margin: 0.35rem 0;
+  overflow: hidden;
+}
+
+.tf-pulse-grid {
+  display: grid;
+  grid-template-columns: 0.95fr 1.25fr;
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 1040px) {
+  .tf-pulse-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tf-beacon-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(24, 32, 48, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  margin-bottom: 0.45rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.tf-beacon-item:hover {
+  border-color: #38bdf8;
+}
+
+/* Single-Line Sector Scope (Bullish Left / Bearish Right) + Sector Drilldown */
+.tf-sector-inline {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 0.6rem;
+}
+@media (max-width: 900px) {
+  .tf-sector-inline {
+    grid-template-columns: 1fr;
+  }
+}
+.tf-sector-side {
+  min-width: 0;
+}
+.tf-sector-side-hdr {
+  font-size: 0.74rem;
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+  display: flex;
+  justify-content: space-between;
+}
+.tf-sector-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.tf-sector-row .tf-sector-chip {
+  flex: 0 0 auto;
+  min-width: 155px;
+}
+.tf-drilldown-card {
+  background: rgba(18, 24, 36, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+
+/* =========================================================
+   TradeFinder 1:1 Visual Match (Option Apex + Sector Scope + Market Pulse)
+   ========================================================= */
+.tf-dials-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.tf-dial-arc-5seg::before {
+  background: conic-gradient(
+    from 270deg at 50% 100%,
+    #991b1b 0deg 36deg,
+    #ef4444 36deg 72deg,
+    #64748b 72deg 108deg,
+    #3b82f6 108deg 144deg,
+    #1d4ed8 144deg 180deg
+  );
+}
+.tf-dial-legend {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  font-size: 0.58rem;
+  color: var(--muted);
+  margin-top: 2px;
+  letter-spacing: 0.02em;
+}
+
+/* Sector Scope Vertical Pill-Rounded Bar Chart */
+.tf-vbar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  overflow-x: auto;
+  padding: 0.65rem 0.25rem 0.45rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  margin-top: 0.5rem;
+}
+.tf-vbar-col {
+  flex: 0 0 auto;
+  min-width: 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  padding: 0.35rem 0.3rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.tf-vbar-col:hover,
+.tf-vbar-col.active {
+  background: rgba(56, 189, 248, 0.1);
+  border-color: #38bdf8;
+}
+.tf-vbar-stage {
+  position: relative;
+  width: 22px;
+  height: 76px;
+  display: flex;
+  flex-direction: column;
+}
+.tf-vbar-half-up,
+.tf-vbar-half-dn {
+  height: 50%;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.tf-vbar-half-up {
+  align-items: flex-end;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.35);
+}
+.tf-vbar-half-dn {
+  align-items: flex-start;
+}
+.tf-vbar-pill-up {
+  width: 14px;
+  background: #60a5fa;
+  border-radius: 6px 6px 0 0;
+  transition: height 0.3s ease;
+}
+.tf-vbar-pill-dn {
+  width: 14px;
+  background: #f87171;
+  border-radius: 0 0 6px 6px;
+  transition: height 0.3s ease;
+}
+.tf-vbar-lbl {
+  font-size: 0.67rem;
+  font-weight: 700;
+  margin-top: 4px;
+  text-align: center;
+  white-space: nowrap;
+}
+.tf-vbar-val {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+.tf-vbar-divider {
+  width: 1px;
+  height: 82px;
+  background: rgba(255, 255, 255, 0.12);
+  flex: 0 0 auto;
+  margin: 0 0.2rem;
+}
+
+/* Advance / Decline Breadth Bar */
+.tf-ad-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.7);
+  overflow: hidden;
+  margin: 0.4rem 0 0.25rem;
+}
+.tf-ad-fill {
+  height: 100%;
+  background: #10b981;
+}
+
+/* Market Pulse Exact Pills & Arrows */
+.tf-pct-bull {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+.tf-pct-bear {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+.tf-sig-bull {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: #10b981;
+  color: #052e16;
+}
+.tf-sig-bear {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  background: #ef4444;
+  color: #fff;
+}
+.tf-arrow-up {
+  color: #10b981;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+.tf-arrow-dn {
+  color: #ef4444;
+  font-size: 1.05rem;
+  font-weight: 900;
+}
+
+/* OrderBlock.com Rich Cards + Mini Sparkline + Embedded 5m OB Chart */
+.ob-rich-card {
+  background: rgba(20, 27, 40, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  margin-bottom: 0.55rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.ob-rich-card:hover,
+.ob-rich-card.active {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.08);
+}
+.ob-rich-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+}
+.ob-rich-mid {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0.35rem 0;
+  gap: 0.5rem;
+}
+.ob-rich-move {
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.ob-rich-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.3rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.68rem;
+}
+.ob-rich-strip div span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.6rem;
+}
+.ob-chart-box {
+  background: #090d14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  padding: 0.45rem;
+  margin: 0.6rem 0;
+}
+
+/* Left-to-Right OrderBlock.com Liquidity Flow (X-Ray -> Bezier Curves -> Cards) */
+.ob-flow-layout {
+  display: grid;
+  grid-template-columns: 150px 110px 1fr 0.95fr;
+  gap: 0.45rem;
+  align-items: stretch;
+  margin-top: 0.6rem;
+}
+@media (max-width: 1180px) {
+  .ob-flow-layout {
+    grid-template-columns: 120px 70px 1fr;
+  }
+  .ob-flow-layout .ob-inspector {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .ob-flow-layout {
+    grid-template-columns: 1fr;
+  }
+  .ob-flow-svg-col {
+    display: none;
+  }
+}
+.ob-xray-vert {
+  background: rgba(11, 15, 23, 0.92);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 460px;
+}
+.ob-xray-vert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  flex: 1;
+  justify-content: space-between;
+  margin-top: 0.35rem;
+}
+.ob-xray-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.6rem;
+  cursor: pointer;
+}
+.ob-xray-bar-track {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ob-flow-svg-col {
+  position: relative;
+  min-height: 460px;
+}
+.ob-flow-svg-col svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}

@@ -279,6 +279,20 @@ class PaperTrader:
                             (_now_iso(), pos["id"]),
                         )
                 events.append({"symbol": sym, "event": "TP1_PARTIAL_BE", **res})
+            else:
+                # Auto-trail SL to entry_price (Breakeven) once unrealized expansion reaches +0.80%
+                entry_px = float(pos["entry_price"] or 0)
+                curr_sl = float(pos["stop_loss"] or 0)
+                if entry_px > 0:
+                    fav_pct = ((ltp - entry_px) / entry_px * 100) if is_long else ((entry_px - ltp) / entry_px * 100)
+                    needs_be = (curr_sl < entry_px) if is_long else (curr_sl > entry_px)
+                    if fav_pct >= 0.80 and needs_be:
+                        with db.connect() as conn:
+                            conn.execute(
+                                "UPDATE paper_positions SET stop_loss = entry_price, updated_at = ? WHERE id = ?",
+                                (_now_iso(), pos["id"]),
+                            )
+                        events.append({"symbol": sym, "event": "AUTO_BREAKEVEN_080PCT", "stop_loss": entry_px})
 
         return events
 

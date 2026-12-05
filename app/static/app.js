@@ -8,6 +8,7 @@
     liveMomentum: [],
     watchlistDates: [],
     watchlistDate: '',
+    userSelectedLiquidityDate: null,
     selectedSymbol: null,
     selectedSetup: null,
     timeframe: '15m',
@@ -72,6 +73,14 @@
     return 'badge-lvl-daily';
   }
 
+  function getAiBadgeClass(grade) {
+    if (!grade) return 'badge-ai-c';
+    if (grade === 'A+') return 'badge-ai-a-plus';
+    if (grade === 'A') return 'badge-ai-a';
+    if (grade === 'B') return 'badge-ai-b';
+    return 'badge-ai-c';
+  }
+
   async function api(url, options = {}) {
     const isGet = (options.method || 'GET').toUpperCase() === 'GET';
     const reqUrl = isGet
@@ -122,6 +131,15 @@
       }
       if (tab.dataset.panel === 'panel-liquidity') {
         loadLiquidityRadar().catch((err) => toast(err.message));
+      }
+      if (tab.dataset.panel === 'panel-ai') {
+        loadAiConfluenceRadar().catch((err) => toast(err.message));
+      }
+      if (tab.dataset.panel === 'panel-tradefinder') {
+        loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+      }
+      if (tab.dataset.panel === 'panel-orderblock') {
+        loadOrderBlockRadar(state.userSelectedObDate).catch((err) => toast(err.message));
       }
     }
 
@@ -590,6 +608,8 @@
     renderBreadth(data.breadth, state.setups);
 
     document.getElementById('ideas-count-badge').textContent = `${state.setups.length} setups`;
+    const tabIdeasCount = document.getElementById('tab-ideas-count');
+    if (tabIdeasCount) tabIdeasCount.textContent = state.setups.length;
     const scanAt = data.scanner?.last_scan_at
       ? new Date(data.scanner.last_scan_at).toLocaleTimeString('en-IN')
       : '—';
@@ -1038,11 +1058,47 @@
   }
 
   /* ------------------ Live Alerts Audit Timeline ------------------ */
-  async function loadLiveAlerts() {
+  async function loadLiveAlerts(explicitDate = null) {
+    const dateSelEl = document.getElementById('alerts-date-select');
     const eventFilter = document.getElementById('alerts-event-filter')?.value || 'ALL';
     const symFilter = (document.getElementById('alerts-symbol-search')?.value || '').trim().toUpperCase();
-    const data = await api(`/api/alerts/live?event_type=${encodeURIComponent(eventFilter)}&limit=150`);
+    const selectedDate = explicitDate !== null ? explicitDate : (state.userSelectedAlertsDate || '');
+
+    let url = `/api/alerts/live?event_type=${encodeURIComponent(eventFilter)}&limit=250`;
+    if (selectedDate) {
+      url += `&trade_date=${encodeURIComponent(selectedDate)}`;
+    }
+    const data = await api(url);
     const alerts = data.alerts || [];
+    const avail = data.available_dates || [];
+    const todayStr = data.today_date || '';
+    const activeDate = data.trade_date || avail[0] || todayStr;
+
+    // Dynamically populate session date dropdown
+    if (dateSelEl && avail.length > 0) {
+      const targetToSelect = state.userSelectedAlertsDate && avail.includes(state.userSelectedAlertsDate)
+        ? state.userSelectedAlertsDate
+        : activeDate;
+
+      if (dateSelEl.options.length !== avail.length || (avail[0] && !dateSelEl.options[0]?.text.includes(avail[0]))) {
+        dateSelEl.innerHTML = avail
+          .map((d, idx) => {
+            let label;
+            if (d === todayStr) {
+              label = `Today (${d}) - LIVE 🟢`;
+            } else if (idx === 1 && avail[0] === todayStr) {
+              label = `Yesterday (${d})`;
+            } else {
+              label = `Historical (${d})`;
+            }
+            const isSel = (d === targetToSelect) ? 'selected' : '';
+            return `<option value="${d}" ${isSel}>${label}</option>`;
+          })
+          .join('');
+      }
+      dateSelEl.value = targetToSelect;
+    }
+
     // Ensure newest alerts are always displayed on top
     alerts.sort((a, b) => (b.epoch_ts || 0) - (a.epoch_ts || 0));
     state.liveAlerts = alerts;
@@ -1149,11 +1205,13 @@
   }
 
   /* ------------------ HTF Liquidity Radar (BSL / SSL) ------------------ */
-  async function loadLiquidityRadar() {
+  async function loadLiquidityRadar(explicitDate = null) {
     const dateSelEl = document.getElementById('liquidity-date-select');
     const statusSelEl = document.getElementById('liquidity-status-filter');
-    const selectedDate = dateSelEl?.value || '';
+    const aiFilterEl = document.getElementById('liquidity-ai-filter');
+    const selectedDate = explicitDate !== null ? explicitDate : (state.userSelectedLiquidityDate || '');
     const selectedStatus = statusSelEl?.value || 'ALL';
+    const selectedAi = aiFilterEl?.value || 'ALL';
     const tbody = document.getElementById('liquidity-tbody');
     if (!tbody) return;
 
@@ -1165,15 +1223,26 @@
         url += (url.includes('?') ? '&' : '?') + `outcome=${encodeURIComponent(selectedStatus)}`;
       }
       const data = await api(url);
-      const setups = data.setups || [];
+      let setups = data.setups || [];
+      // Apply AI Confluence Grade filter
+      if (selectedAi === 'GRADE_A_PLUS') {
+        setups = setups.filter((s) => (s.ai_score || 0) >= 75);
+      } else if (selectedAi === 'GRADE_A') {
+        setups = setups.filter((s) => (s.ai_score || 0) >= 60);
+      }
+
       // Ensure latest / newest setups and LIVE approaching alerts are displayed on top
       setups.sort((a, b) => (b.epoch_ts || 0) - (a.epoch_ts || 0));
       const avail = data.available_dates || [];
+      const todayStr = data.today_date || '';
+      const activeDate = data.trade_date || avail[0] || todayStr;
 
-      // Dynamically populate date dropdown if needed
+      // Dynamically populate date dropdown ensuring today's date is selected by default
       if (dateSelEl && avail.length > 0) {
-        const curVal = dateSelEl.value;
-        const todayStr = data.today_date || '';
+        const targetToSelect = state.userSelectedLiquidityDate && avail.includes(state.userSelectedLiquidityDate)
+          ? state.userSelectedLiquidityDate
+          : activeDate;
+
         if (dateSelEl.options.length !== avail.length || (avail[0] && !dateSelEl.options[0]?.text.includes(avail[0]))) {
           dateSelEl.innerHTML = avail
             .map((d, idx) => {
@@ -1185,15 +1254,12 @@
               } else {
                 label = `Historical (${d})`;
               }
-              return `<option value="${d}">${label}</option>`;
+              const isSel = (d === targetToSelect) ? 'selected' : '';
+              return `<option value="${d}" ${isSel}>${label}</option>`;
             })
             .join('');
-          if (curVal && avail.includes(curVal)) {
-            dateSelEl.value = curVal;
-          } else {
-            dateSelEl.value = data.trade_date || avail[0];
-          }
         }
+        dateSelEl.value = targetToSelect;
       }
 
       const badge = document.getElementById('liquidity-count-badge');
@@ -1205,7 +1271,7 @@
         const isToday = (data.trade_date === data.today_date);
         const msg = isToday
           ? `⚡ Today's Market Session (${escapeHtml(data.trade_date)}) is starting / LIVE. Point-in-time setups and proximity alerts will stream in automatically as 5m candles close.`
-          : `No liquidity setups found for ${escapeHtml(data.trade_date || selectedDate)} (Filter: ${escapeHtml(selectedStatus)}).`;
+          : `No liquidity setups found for ${escapeHtml(data.trade_date || selectedDate)} (Filter: ${escapeHtml(selectedStatus)}, AI: ${escapeHtml(selectedAi)}).`;
         tbody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:1.5rem;">${msg}</td></tr>`;
         return;
       }
@@ -1217,6 +1283,36 @@
         const dirCls = s.direction.includes('LONG') ? 'tag-long' : s.direction.includes('SHORT') ? 'tag-short' : 'tag-neutral';
         const setupCls = isApproaching ? 'badge-approaching' : (s.setup_name.includes('Sweep') ? 'badge-breakout' : 'badge-retest');
         const lvlCls = getHtfBadgeClass(s.level_type);
+        const aiScore = Number(s.ai_score ?? 50).toFixed(0);
+        const aiGrade = s.ai_grade || 'C';
+        const aiCls = getAiBadgeClass(aiGrade);
+        const aiTooltip = (s.ai_drivers && s.ai_drivers.length)
+          ? `360° AI Confluence: ${aiScore}% (${aiGrade})\nKey Drivers:\n• ${s.ai_drivers.join('\n• ')}`
+          : `360° AI Confluence: ${aiScore}% (${aiGrade})`;
+
+        const locState = s.t1_location_state || '';
+        const locBadge = locState === 'AIR_POCKET_VACUUM'
+          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
+          : (locState === 'GATE_S&R_TEST'
+            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
+            : (locState === 'DAY2_FOLLOW_THROUGH'
+              ? `<span class="badge" style="background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Day-2 Follow-Through')}">⚡ Day-2 Sprint</span>`
+              : ''));
+
+        const arch = s.m5_archetype || '';
+        const archBadge = arch === 'OPEN_DRIVE'
+          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
+          : (arch === 'SPRING_ABSORPTION'
+            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
+            : (arch === 'VWAP_HOLD_BOUNCE'
+              ? `<span class="badge" style="background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);font-size:0.71rem;">⚓ VWAP Hold</span>`
+              : (arch === 'BREAKOUT_DRY_SHELF'
+                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:#facc15;border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
+                : '')));
+
+        const oiBadge = s.oi_badge && !s.oi_badge.includes('Neutral')
+          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? '#34d399' : (s.oi_badge.includes('Short Buildup') ? '#f87171' : '#fbbf24')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
+          : '';
 
         tr.innerHTML = `
           <td data-value="${s.epoch_ts || 0}"><span class="time-pill">${escapeHtml(s.trigger_time)}</span></td>
@@ -1228,7 +1324,13 @@
             <div class="muted" style="font-size:0.72rem;margin-top:0.2rem;">Level: ₹${Number(s.level_price).toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
           </td>
           <td data-value="${escapeHtml(s.setup_name)}">
-            <div><span class="badge ${setupCls}">${escapeHtml(s.setup_name)}</span></div>
+            <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+              <span class="badge ${setupCls}">${escapeHtml(s.setup_name)}</span>
+              <span class="badge ${aiCls}" title="${escapeHtml(aiTooltip)}" style="cursor:help;">🤖 AI ${aiScore}% [${escapeHtml(aiGrade)}]</span>
+              ${locBadge}
+              ${archBadge}
+              ${oiBadge}
+            </div>
             ${s.candle_pattern ? `<div style="font-size:0.75rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.candle_pattern)}</div>` : ''}
             <div class="muted" style="font-size:0.72rem;margin-top:0.15rem;">${escapeHtml(s.notes || '')}</div>
           </td>
@@ -1267,6 +1369,628 @@
       }
     } catch (err) {
       tbody.innerHTML = `<tr><td colspan="9" class="muted error">Failed to load liquidity radar: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  /* ------------------ 360° Dedicated AI Confluence Radar ------------------ */
+  async function loadAiConfluenceRadar(explicitDate = null) {
+    const dateSelEl = document.getElementById('ai-date-select');
+    const gradeFilterEl = document.getElementById('ai-grade-filter');
+    const selectedDate = explicitDate !== null ? explicitDate : (state.userSelectedAiDate || '');
+    const selectedGrade = gradeFilterEl?.value || 'ALL';
+    const tbody = document.getElementById('ai-tbody');
+    if (!tbody) return;
+
+    try {
+      let url = selectedDate
+        ? `/api/ai/setups?trade_date=${encodeURIComponent(selectedDate)}`
+        : '/api/ai/setups';
+      const data = await api(url);
+      const allSetups = data.setups || [];
+      const avail = data.available_dates || [];
+      const todayStr = data.today_date || '';
+      const activeDate = data.trade_date || avail[0] || todayStr;
+
+      // Dynamically populate date dropdown
+      if (dateSelEl && avail.length > 0) {
+        const targetToSelect = state.userSelectedAiDate && avail.includes(state.userSelectedAiDate)
+          ? state.userSelectedAiDate
+          : activeDate;
+
+        if (dateSelEl.options.length !== avail.length || (avail[0] && !dateSelEl.options[0]?.text.includes(avail[0]))) {
+          dateSelEl.innerHTML = avail
+            .map((d, idx) => {
+              let label;
+              if (d === todayStr) {
+                label = `Today (${d}) - LIVE 🟢`;
+              } else if (idx === 1 && avail[0] === todayStr) {
+                label = `Yesterday (${d})`;
+              } else {
+                label = `Historical (${d})`;
+              }
+              const isSel = (d === targetToSelect) ? 'selected' : '';
+              return `<option value="${d}" ${isSel}>${label}</option>`;
+            })
+            .join('');
+        }
+        dateSelEl.value = targetToSelect;
+      }
+
+      // Compute AI KPI summary metrics across all setups
+      const aPlusSetups = allSetups.filter((s) => (s.ai_score || 0) >= 75);
+      const aSetups = allSetups.filter((s) => (s.ai_score || 0) >= 60 && (s.ai_score || 0) < 75);
+      const shortCount = allSetups.filter((s) => s.direction?.includes('SHORT')).length;
+      const longCount = allSetups.filter((s) => s.direction?.includes('LONG')).length;
+
+      const kpiAPlus = document.getElementById('ai-kpi-a-plus');
+      if (kpiAPlus) kpiAPlus.textContent = aPlusSetups.length;
+      const kpiA = document.getElementById('ai-kpi-a');
+      if (kpiA) kpiA.textContent = aSetups.length;
+      const tabAiCount = document.getElementById('tab-ai-count');
+      if (tabAiCount) tabAiCount.textContent = allSetups.length;
+
+      const regimeEl = document.getElementById('ai-regime-text');
+      const breadthEl = document.getElementById('ai-kpi-breadth');
+      if (regimeEl) {
+        if (shortCount >= longCount * 2 && shortCount >= 10) {
+          regimeEl.textContent = 'INSTITUTIONAL LIQUIDATION 📉';
+          regimeEl.style.color = '#ef4444';
+        } else if (longCount >= shortCount * 2 && longCount >= 10) {
+          regimeEl.textContent = 'BULLISH SHORT SQUEEZE 🚀';
+          regimeEl.style.color = '#10b981';
+        } else {
+          regimeEl.textContent = 'SELECTIVE ROTATION 🎯';
+          regimeEl.style.color = '#38bdf8';
+        }
+      }
+      if (breadthEl) {
+        breadthEl.textContent = `${shortCount} Shorts / ${longCount} Longs`;
+      }
+
+      // Filter setups based on selected AI conviction grade
+      let displaySetups = [...allSetups];
+      if (selectedGrade === 'BEST_OF_DAY') {
+        displaySetups = displaySetups.filter((s) => Boolean(s.is_best_of_day));
+      } else if (selectedGrade === 'GRADE_A_PLUS') {
+        displaySetups = displaySetups.filter((s) => (s.ai_score || 0) >= 75);
+      } else if (selectedGrade === 'GRADE_A') {
+        displaySetups = displaySetups.filter((s) => (s.ai_score || 0) >= 60);
+      }
+      // Sort Best of the Day first when filtering for it, otherwise latest trigger time + AI score
+      if (selectedGrade === 'BEST_OF_DAY') {
+        displaySetups.sort((a, b) => ((b.ai_score || 0) - (a.ai_score || 0)) || ((b.r_factor || 0) - (a.r_factor || 0)));
+      } else {
+        displaySetups.sort((a, b) => ((b.epoch_ts || 0) - (a.epoch_ts || 0)) || ((b.ai_score || 0) - (a.ai_score || 0)));
+      }
+
+      const countBadge = document.getElementById('ai-count-badge');
+      if (countBadge) countBadge.textContent = `${displaySetups.length} setups`;
+
+      if (!displaySetups.length) {
+        let msg;
+        if (selectedGrade === 'BEST_OF_DAY') {
+          msg = `🏆 No <strong>Best of the Day (Early)</strong> setups (AI ≥ 75% + Leading/Lagging Sector + Stair ≥ 0.85 + R-Factor ≥ 2.0) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"Grade A+ Only"</strong> or <strong>"All Setups"</strong> to view all ${allSetups.length} setups.</span>`;
+        } else if (selectedGrade === 'GRADE_A_PLUS') {
+          msg = `⚠️ No Grade A+ setups (≥75%) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Found ${aSetups.length} Grade A setups (60%-74%) and ${allSetups.length} total setups. Switch filter above to <strong>"Grade A &amp; Above"</strong> or <strong>"All Setups"</strong> to view.</span>`;
+        } else if (selectedGrade === 'GRADE_A') {
+          msg = `⚠️ No Grade A setups (≥60%) currently active.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"All Setups"</strong> to view all ${allSetups.length} ranked setups.</span>`;
+        } else {
+          msg = `⚡ Session ${escapeHtml(data.trade_date || selectedDate)} is LIVE. Point-in-time setups will stream in as 5m candles close and liquidity triggers match.`;
+        }
+        tbody.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:2.5rem;line-height:1.6;">${msg}</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = '';
+      for (const s of displaySetups) {
+        const tr = document.createElement('tr');
+        const dirCls = s.direction.includes('LONG') ? 'tag-long' : s.direction.includes('SHORT') ? 'tag-short' : 'tag-neutral';
+        const aiScore = Number(s.ai_score ?? 50).toFixed(0);
+        const aiGrade = s.ai_grade || 'C';
+        const aiCls = getAiBadgeClass(aiGrade);
+        const isApproaching = s.setup_name.includes('Approaching');
+        const setupCls = isApproaching ? 'badge-approaching' : (s.setup_name.includes('Sweep') ? 'badge-breakout' : 'badge-retest');
+
+        const locState = s.t1_location_state || '';
+        const locBadge = locState === 'AIR_POCKET_VACUUM'
+          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
+          : (locState === 'GATE_S&R_TEST'
+            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
+            : (locState === 'DAY2_FOLLOW_THROUGH'
+              ? `<span class="badge" style="background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Day-2 Follow-Through')}">⚡ Day-2 Sprint</span>`
+              : ''));
+
+        const arch = s.m5_archetype || '';
+        const archBadge = arch === 'OPEN_DRIVE'
+          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
+          : (arch === 'SPRING_ABSORPTION'
+            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
+            : (arch === 'VWAP_HOLD_BOUNCE'
+              ? `<span class="badge" style="background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);font-size:0.71rem;">⚓ VWAP Hold</span>`
+              : (arch === 'BREAKOUT_DRY_SHELF'
+                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:#facc15;border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
+                : '')));
+
+        const oiBadge = s.oi_badge && !s.oi_badge.includes('Neutral')
+          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? '#34d399' : (s.oi_badge.includes('Short Buildup') ? '#f87171' : '#fbbf24')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
+          : '';
+
+        const bestDayBadge = s.is_best_of_day
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.25));color:#fde68a;border:1px solid rgba(245,158,11,0.65);font-size:0.72rem;font-weight:700;" title="AI ≥ 75% + Leading/Lagging Sector + Staircase ≥ 0.85 + R-Factor ≥ 2.0">🏆 Best of the Day (Early)</span>`
+          : '';
+
+        const tfMetaStr = s.sector
+          ? `<div class="muted" style="font-size:0.7rem;margin-top:0.15rem;">${escapeHtml(s.sector)} · Stair ${Number(s.staircase || 0).toFixed(2)} · RF ${Number(s.r_factor || 0).toFixed(1)}</div>`
+          : '';
+
+        const drivers = s.ai_drivers || [];
+        const driversHtml = drivers.length > 0
+          ? drivers.map((d) => `<span class="driver-pill" style="display:inline-block;background:rgba(56,189,248,0.12);color:#38bdf8;padding:2px 7px;border-radius:4px;font-size:0.71rem;margin:2px 3px 2px 0;border:1px solid rgba(56,189,248,0.25);">✓ ${escapeHtml(d)}</span>`).join('')
+          : '<span class="muted" style="font-size:0.72rem;">Baseline Technicals</span>';
+
+        tr.innerHTML = `
+          <td data-value="${s.epoch_ts || 0}"><span class="time-pill">${escapeHtml(s.trigger_time)}</span></td>
+          <td data-value="${escapeHtml(s.symbol)}">
+            <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+              <strong style="font-size:0.95rem;">${escapeHtml(s.symbol)}</strong>
+              <span class="badge ${dirCls}">${escapeHtml(s.direction)}</span>
+              ${bestDayBadge}
+            </div>
+            <div class="muted" style="font-size:0.72rem;margin-top:0.15rem;">₹${Number(s.entry_price || s.level_price).toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
+            ${tfMetaStr}
+          </td>
+          <td data-value="${s.ai_score || 0}">
+            <div style="display:flex;flex-direction:column;gap:3px;">
+              <span class="badge ${aiCls}" style="font-size:0.86rem;padding:3px 8px;font-weight:700;">🤖 ${aiScore}% [${escapeHtml(aiGrade)}]</span>
+              <span style="font-size:0.68rem;font-weight:700;color:${s.ai_verdict === 'WATCH_ONLY' ? '#fbbf24' : (aiGrade === 'A+' ? '#10b981' : (aiGrade === 'A' ? '#38bdf8' : '#fbbf24'))};">${escapeHtml(s.ai_verdict || 'NEUTRAL')}</span>
+            </div>
+          </td>
+          <td data-value="${escapeHtml(s.setup_name)}">
+            <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">
+              <span class="badge ${setupCls}">${escapeHtml(s.setup_name)}</span>
+              ${locBadge}
+              ${archBadge}
+              ${oiBadge}
+            </div>
+            ${s.candle_pattern ? `<div style="font-size:0.74rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.candle_pattern)}</div>` : ''}
+          </td>
+          <td>
+            <div style="max-width:320px;line-height:1.4;">${driversHtml}</div>
+          </td>
+          <td data-value="${s.entry_price}">
+            <div>Entry: <strong>₹${Number(s.entry_price).toLocaleString('en-IN', {minimumFractionDigits: 2})}</strong></div>
+            <div class="muted" style="font-size:0.72rem;color:#ef4444;">SL: ₹${Number(s.stop_loss).toLocaleString('en-IN', {minimumFractionDigits: 2})} (${s.risk_pts} pts)</div>
+          </td>
+          <td data-value="${s.target_price}">
+            <div style="color:#10b981;font-weight:700;">₹${Number(s.target_price).toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
+            <div class="muted" style="font-size:0.72rem;">Reward: +${s.reward_pts} pts</div>
+          </td>
+          <td data-value="${s.risk_pts > 0 ? (s.reward_pts / s.risk_pts) : 0}">
+            <div><span class="badge ${s.outcome_badge || 'badge-retest'}">${escapeHtml(s.outcome_label || s.outcome || 'Active')}</span></div>
+            <div style="font-weight:700;color:#38bdf8;font-size:0.76rem;margin-top:0.15rem;">RR ${escapeHtml(s.rr_ratio)}</div>
+          </td>
+          <td>
+            <div class="row-actions">
+              <button type="button" class="btn btn-ghost btn-sm btn-ai-oc" title="Inspect Option Chain and Strike Squeeze">Options</button>
+              <button type="button" class="btn btn-primary btn-sm btn-ai-chart" title="View 15m Chart">Chart</button>
+            </div>
+          </td>
+        `;
+
+        tr.querySelector('.btn-ai-oc').addEventListener('click', () => {
+          openOptionChainModal(s.symbol);
+        });
+        tr.querySelector('.btn-ai-chart').addEventListener('click', () => {
+          const matchSetup = (state.setups && state.setups.find((st) => st.symbol === s.symbol)) || s;
+          openChartModal(s.symbol, '15m', matchSetup);
+        });
+        tbody.appendChild(tr);
+      }
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="9" class="muted error">Failed to load AI Confluence radar: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  /* ------------------ TradeFinder R-Factor & OrderBlock.com Tabs ------------------ */
+  function _populateSessionSelect(selEl, avail, todayStr, activeDate, userSel) {
+    if (!selEl || !avail || !avail.length) return;
+    const targetToSelect = userSel && avail.includes(userSel) ? userSel : activeDate;
+    if (selEl.options.length !== avail.length || (avail[0] && !selEl.options[0]?.text.includes(avail[0]))) {
+      selEl.innerHTML = avail
+        .map((d, idx) => {
+          const label = d === todayStr ? `Today (${d}) - LIVE 🟢` : (idx === 1 && avail[0] === todayStr ? `Yesterday (${d})` : `Historical (${d})`);
+          return `<option value="${d}" ${d === targetToSelect ? 'selected' : ''}>${label}</option>`;
+        })
+        .join('');
+    }
+    selEl.value = targetToSelect;
+  }
+
+  async function loadTradeFinderRadar(explicitDate = null) {
+    const dateSelEl = document.getElementById('tf-date-select');
+    const selectedDate = explicitDate !== null ? explicitDate : (state.userSelectedTfDate || '');
+    const vbarEl = document.getElementById('tf-sector-vbar');
+    const beaconTbody = document.getElementById('tf-beacon-tbody');
+    const boostTbody = document.getElementById('tf-boost-tbody');
+    if (!vbarEl || !beaconTbody || !boostTbody) return;
+    try {
+      const url = selectedDate ? `/api/tradefinder/radar?trade_date=${encodeURIComponent(selectedDate)}` : '/api/tradefinder/radar';
+      const data = await api(url);
+      const all = data.setups || [];
+      _populateSessionSelect(dateSelEl, data.available_dates || [], data.today_date || '', data.trade_date || '', state.userSelectedTfDate);
+
+      const sum = data.summary || {};
+      const tabCnt = document.getElementById('tab-tf-count');
+      if (tabCnt) tabCnt.textContent = all.length;
+      const badge = document.getElementById('tf-count-badge');
+      if (badge) badge.textContent = `${all.length} / 10`;
+
+      const sentPct = Number(sum.sentiment_pct ?? 50);
+      const deg = ((sentPct - 50) / 50) * 85;
+      const needle = document.getElementById('tf-dial-needle');
+      if (needle) needle.style.transform = `translateX(-50%) rotate(${deg.toFixed(1)}deg)`;
+      const pcrNeedle = document.getElementById('tf-pcr-needle');
+      if (pcrNeedle) pcrNeedle.style.transform = `translateX(-50%) rotate(${deg.toFixed(1)}deg)`;
+
+      const dialLbl = document.getElementById('tf-dial-label');
+      if (dialLbl) {
+        const tag = sentPct >= 65 ? 'STRONG BUY' : (sentPct >= 55 ? 'BUY' : (sentPct <= 35 ? 'STRONG SELL' : (sentPct <= 45 ? 'SELL' : 'NEUTRAL')));
+        dialLbl.textContent = `${tag} (${sentPct.toFixed(0)}%)`;
+        dialLbl.style.color = sentPct >= 55 ? '#60a5fa' : (sentPct <= 45 ? '#f87171' : '#94a3b8');
+      }
+
+      const kpiPulse = document.getElementById('tf-kpi-pulse');
+      if (kpiPulse) kpiPulse.textContent = `${sum.bullish_count || 0} Bull / ${sum.bearish_count || 0} Bear`;
+      const kpiTop = document.getElementById('tf-kpi-top');
+      if (kpiTop) kpiTop.textContent = sum.top_symbol && sum.top_symbol !== '—' ? `${sum.top_symbol} (${sum.top_rfactor})` : '—';
+      const kpiSec = document.getElementById('tf-kpi-sector');
+      if (kpiSec) kpiSec.textContent = sum.leading_sector || '—';
+      const kpiAvg = document.getElementById('tf-kpi-avg');
+      if (kpiAvg) kpiAvg.textContent = Number(sum.avg_rfactor || 0).toFixed(2);
+      const kpiSc = document.getElementById('tf-kpi-scanned');
+      if (kpiSc) kpiSc.textContent = sum.total_scanned || 0;
+
+      // Single-line Vertical Pill-Rounded Bar Chart (Bullish Left | Bearish Right)
+      const activeSec = state.selectedTfSector || '';
+      const bullSecs = data.bullish_sectors || (data.sector_scope || []).filter((x) => x.r_factor >= 0);
+      const bearSecs = data.bearish_sectors || (data.sector_scope || []).filter((x) => x.r_factor < 0);
+      const maxSecRf = Math.max(1, ...(data.sector_scope || []).map((x) => Math.abs(Number(x.r_factor || 1))));
+      vbarEl.innerHTML = '';
+
+      const appendSecCol = (sec, isBull) => {
+        const hPct = Math.max(14, Math.min(100, Math.round((Math.abs(sec.r_factor) / maxSecRf) * 100)));
+        const col = document.createElement('div');
+        col.className = `tf-vbar-col ${activeSec === sec.sector ? 'active' : ''}`;
+        col.title = `${sec.sector}: RF ${sec.r_factor} | Avg ${sec.avg_move_pct}% | ${sec.bull_count}↑ / ${sec.bear_count}↓`;
+        col.innerHTML = `
+          <div class="tf-vbar-stage">
+            <div class="tf-vbar-half-up">${isBull ? `<div class="tf-vbar-pill-up" style="height:${hPct}%"></div>` : ''}</div>
+            <div class="tf-vbar-half-dn">${!isBull ? `<div class="tf-vbar-pill-dn" style="height:${hPct}%"></div>` : ''}</div>
+          </div>
+          <div class="tf-vbar-lbl" style="color:${isBull ? '#60a5fa' : '#f87171'};">${escapeHtml(sec.sector)}</div>
+          <div class="tf-vbar-val">${sec.avg_move_pct >= 0 ? '+' : ''}${sec.avg_move_pct}%</div>
+        `;
+        col.addEventListener('click', () => {
+          state.selectedTfSector = (state.selectedTfSector === sec.sector) ? '' : sec.sector;
+          loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+        });
+        vbarEl.appendChild(col);
+      };
+
+      bullSecs.forEach((s) => appendSecCol(s, true));
+      if (bullSecs.length && bearSecs.length) {
+        const divEl = document.createElement('div');
+        divEl.className = 'tf-vbar-divider';
+        vbarEl.appendChild(divEl);
+      }
+      bearSecs.forEach((s) => appendSecCol(s, false));
+
+      // Sector Drilldown Table + Advance/Decline Breadth Bar
+      const drillCard = document.getElementById('tf-sector-drilldown');
+      const drillTbody = document.getElementById('tf-drill-tbody');
+      const drillTitle = document.getElementById('tf-drill-title');
+      const drillAdFill = document.getElementById('tf-drill-ad-fill');
+      const drillAdText = document.getElementById('tf-drill-ad-text');
+      if (drillCard && drillTbody) {
+        const secStocks = (data.sector_stocks || {})[activeSec] || [];
+        if (activeSec && secStocks.length > 0) {
+          drillCard.hidden = false;
+          if (drillTitle) drillTitle.textContent = `${activeSec} (${secStocks.length} Stocks)`;
+          const upCnt = secStocks.filter((x) => x.move_pct >= 0).length;
+          const dnCnt = secStocks.length - upCnt;
+          const upPct = (upCnt / secStocks.length * 100).toFixed(1);
+          const dnPct = (dnCnt / secStocks.length * 100).toFixed(1);
+          if (drillAdFill) drillAdFill.style.width = `${upPct}%`;
+          if (drillAdText) {
+            drillAdText.innerHTML = `<span style="color:#34d399;">🟢 ${upCnt} stocks (${upPct}% Up)</span><span style="color:#f87171;">🔴 ${dnCnt} stocks (${dnPct}% Down)</span>`;
+          }
+          drillTbody.innerHTML = '';
+          secStocks.forEach((st) => {
+            const tr = document.createElement('tr');
+            const isB = st.direction === 'LONG';
+            tr.innerHTML = `
+              <td><strong>${escapeHtml(st.symbol)}</strong></td>
+              <td>₹${Number(st.cmp).toLocaleString('en-IN')} <span class="muted" style="font-size:0.7rem;">(VWAP ₹${Number(st.vwap).toLocaleString('en-IN')})</span></td>
+              <td><span class="${isB ? 'tf-pct-bull' : 'tf-pct-bear'}">${st.move_pct >= 0 ? '+' : ''}${st.move_pct}%</span></td>
+              <td><strong>${Number(st.r_factor).toFixed(2)}</strong></td>
+              <td>₹${Number(st.turnover_cr).toLocaleString('en-IN')} Cr <span class="muted" style="font-size:0.7rem;">(${st.rvol}x)</span></td>
+              <td><span class="${isB ? 'tf-arrow-up' : 'tf-arrow-dn'}">${isB ? '⬆' : '⬇'}</span></td>
+              <td>
+                <button type="button" class="btn btn-sm btn-oc-sec" style="padding:2px 7px;font-size:0.7rem;">OC</button>
+                <button type="button" class="btn btn-primary btn-sm btn-ch-sec" style="padding:2px 7px;font-size:0.7rem;">Chart</button>
+              </td>
+            `;
+            tr.querySelector('.btn-oc-sec')?.addEventListener('click', () => openOptionChainModal(st.symbol));
+            tr.querySelector('.btn-ch-sec')?.addEventListener('click', () => openChartModal(st.symbol, '5m', st));
+            drillTbody.appendChild(tr);
+          });
+        } else {
+          drillCard.hidden = true;
+        }
+      }
+
+      document.getElementById('tf-drill-close')?.addEventListener('click', () => {
+        state.selectedTfSector = '';
+        loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+      }, { once: true });
+      document.getElementById('tf-sector-reset')?.addEventListener('click', () => {
+        if (state.selectedTfSector) {
+          state.selectedTfSector = '';
+          loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+        }
+      }, { once: true });
+
+      const filterBySec = (list) => activeSec ? list.filter((x) => x.sector === activeSec) : list;
+      const fBeacon = filterBySec(data.breakout_beacon || all);
+      const fBoost = filterBySec(all);
+
+      // Left Card: BREAKOUT BEACON Table
+      const beaconCnt = document.getElementById('tf-beacon-cnt');
+      if (beaconCnt) beaconCnt.textContent = fBeacon.length;
+      if (!fBeacon.length) {
+        beaconTbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:1.5rem;">No PDH/PDL breakouts in this filter.</td></tr>';
+      } else {
+        beaconTbody.innerHTML = '';
+        fBeacon.forEach((b) => {
+          const isB = b.direction === 'LONG';
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><span class="${isB ? 'tf-sig-bull' : 'tf-sig-bear'}">${isB ? 'BULL' : 'BEAR'}</span></td>
+            <td><strong>${escapeHtml(b.symbol)}</strong><div class="muted" style="font-size:0.68rem;">${escapeHtml(b.sector || '')}</div></td>
+            <td><span class="${isB ? 'tf-pct-bull' : 'tf-pct-bear'}">${b.move_pct >= 0 ? '+' : ''}${b.move_pct}%</span></td>
+            <td><strong>${Number(b.r_factor).toFixed(2)}</strong></td>
+            <td class="muted">${escapeHtml((b.trigger_time || '').replace(' IST', ''))}</td>
+            <td>
+              <button type="button" class="btn btn-sm btn-oc-bcn" style="padding:2px 6px;font-size:0.68rem;">OC</button>
+              <button type="button" class="btn btn-primary btn-sm btn-ch-bcn" style="padding:2px 6px;font-size:0.68rem;">Chart</button>
+            </td>
+          `;
+          tr.querySelector('.btn-oc-bcn')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(b.symbol); });
+          tr.querySelector('.btn-ch-bcn')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(b.symbol, '5m', b); });
+          tr.addEventListener('click', () => openChartModal(b.symbol, '5m', b));
+          beaconTbody.appendChild(tr);
+        });
+      }
+
+      // Right Card: INTRADAY BOOST Table (Top 10)
+      const boostCnt = document.getElementById('tf-boost-cnt');
+      if (boostCnt) boostCnt.textContent = fBoost.length;
+      if (!fBoost.length) {
+        boostTbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:1.5rem;">No Intraday Boost stocks in this filter.</td></tr>';
+      } else {
+        boostTbody.innerHTML = '';
+        fBoost.forEach((s) => {
+          const isB = s.direction === 'LONG';
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><strong>${escapeHtml(s.symbol)}</strong><div class="muted" style="font-size:0.68rem;">₹${Number(s.entry_price).toLocaleString('en-IN')} · ${escapeHtml(s.sector || '')}</div></td>
+            <td><span class="${isB ? 'tf-pct-bull' : 'tf-pct-bear'}">${s.move_pct >= 0 ? '+' : ''}${s.move_pct}%</span></td>
+            <td><strong>${Number(s.r_factor).toFixed(2)}</strong></td>
+            <td><strong style="color:#fbbf24;">🔥 ${s.streak || 1}</strong></td>
+            <td><span class="${isB ? 'tf-arrow-up' : 'tf-arrow-dn'}">${isB ? '⬆' : '⬇'}</span></td>
+            <td><span class="badge ${escapeHtml(s.outcome_badge)}" style="font-size:0.68rem;">${escapeHtml(s.outcome_label)}</span></td>
+            <td>
+              <button type="button" class="btn btn-sm btn-oc-tf" style="padding:2px 6px;font-size:0.68rem;">OC</button>
+              <button type="button" class="btn btn-primary btn-sm btn-ch-tf" style="padding:2px 6px;font-size:0.68rem;">Chart</button>
+            </td>
+          `;
+          tr.querySelector('.btn-oc-tf')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(s.symbol); });
+          tr.querySelector('.btn-ch-tf')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(s.symbol, '5m', s); });
+          tr.addEventListener('click', () => openChartModal(s.symbol, '5m', s));
+          boostTbody.appendChild(tr);
+        });
+      }
+    } catch (err) {
+      beaconTbody.innerHTML = `<tr><td colspan="6" class="muted error">Failed: ${escapeHtml(err.message)}</td></tr>`;
+      boostTbody.innerHTML = '';
+    }
+  }
+
+  function _buildSparklineSvg(pts, isBull) {
+    if (!pts || pts.length < 2) return '';
+    const w = 88, h = 28, pad = 2;
+    const mn = Math.min(...pts), mx = Math.max(...pts);
+    const rng = Math.max(0.01, mx - mn);
+    const coords = pts.map((v, i) => {
+      const x = pad + (i / (pts.length - 1)) * (w - 2 * pad);
+      const y = h - pad - ((v - mn) / rng) * (h - 2 * pad);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const stroke = isBull ? '#10b981' : '#ef4444';
+    const fill = isBull ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)';
+    const areaPts = `${pad},${h - pad} ${coords.join(' ')} ${w - pad},${h - pad}`;
+    return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><polygon points="${areaPts}" fill="${fill}"/><polyline points="${coords.join(' ')}" fill="none" stroke="${stroke}" stroke-width="1.6"/></svg>`;
+  }
+
+  function _buildObChartSvg(s) {
+    const bars = s.candles_5m || [];
+    if (!bars.length) return '<div class="muted" style="text-align:center;padding:1.5rem 0;font-size:0.74rem;">No 5m candles available</div>';
+    const w = 420, h = 165, padL = 8, padR = 54, padT = 10, padB = 10;
+    const allPrices = [
+      ...bars.flatMap((b) => [b.h, b.l, b.w]),
+      Number(s.ob_low), Number(s.ob_high), Number(s.z_entry),
+      Number(s.sl_invalidation), Number(s.tp1), Number(s.tp2),
+    ].filter((x) => Number.isFinite(x) && x > 0);
+    const mn = Math.min(...allPrices), mx = Math.max(...allPrices);
+    const rng = Math.max(0.1, mx - mn);
+    const yFn = (p) => padT + ((mx - p) / rng) * (h - padT - padB);
+    const plotW = w - padL - padR;
+    const stepX = plotW / Math.max(1, bars.length);
+    const cw = Math.max(2.5, Math.min(7, stepX * 0.65));
+    const isBull = s.direction === 'LONG';
+
+    const obY1 = yFn(s.ob_high), obY2 = yFn(s.ob_low);
+    const obFill = isBull ? 'rgba(16,185,129,0.20)' : 'rgba(239,68,68,0.20)';
+    const obStroke = isBull ? 'rgba(16,185,129,0.65)' : 'rgba(239,68,68,0.65)';
+    const vwapPts = bars.map((b, i) => `${(padL + (i + 0.5) * stepX).toFixed(1)},${yFn(b.w).toFixed(1)}`).join(' ');
+
+    const lvlLine = (px, lbl, col) => {
+      const y = yFn(px);
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="1" stroke-dasharray="3,2"/><text x="${w - padR + 3}" y="${(y + 3).toFixed(1)}" fill="${col}" font-size="8.5" font-weight="700">${lbl} ${Number(px).toFixed(1)}</text>`;
+    };
+
+    const candlesSvg = bars.map((b, i) => {
+      const cx = padL + (i + 0.5) * stepX;
+      const col = b.c >= b.o ? '#10b981' : '#ef4444';
+      const yo = yFn(b.o), yc = yFn(b.c), yh = yFn(b.h), yl = yFn(b.l);
+      const top = Math.min(yo, yc), bh = Math.max(1.5, Math.abs(yc - yo));
+      return `<line x1="${cx.toFixed(1)}" y1="${yh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yl.toFixed(1)}" stroke="${col}" stroke-width="1"/><rect x="${(cx - cw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${cw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${col}"/>`;
+    }).join('');
+
+    return `
+      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
+        <rect x="${padL}" y="${Math.min(obY1, obY2).toFixed(1)}" width="${plotW}" height="${Math.max(3, Math.abs(obY2 - obY1)).toFixed(1)}" fill="${obFill}" stroke="${obStroke}" stroke-width="0.8"/>
+        ${lvlLine(s.tp2, 'R2', '#10b981')}
+        ${lvlLine(s.tp1, 'R1', '#34d399')}
+        ${lvlLine(s.z_entry, 'Z', '#fbbf24')}
+        ${lvlLine(s.sl_invalidation, 'S1', '#ef4444')}
+        <polyline points="${vwapPts}" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,3"/>
+        ${candlesSvg}
+      </svg>
+    `;
+  }
+
+  function _renderObInspector(s) {
+    const el = document.getElementById('ob-inspector');
+    if (!el || !s) return;
+    const isBull = s.direction === 'LONG';
+    const vwapDist = Number(s.vwap_dist_pct ?? 0);
+
+    el.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:1.1rem;">${escapeHtml(s.symbol)}</strong>
+          <span class="muted" style="font-size:0.75rem;margin-left:4px;">· ${escapeHtml(s.sector || 'F&O')}</span>
+          <span class="badge ${isBull ? 'tag-long' : 'tag-short'}" style="margin-left:4px;">${escapeHtml(s.direction)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:5px;">
+          <span class="badge badge-ai-a-plus">CONF ${s.conf || 85}</span>
+          <span class="badge badge-retest">p${s.percentile} · #${s.rank}</span>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.35rem;font-size:0.76rem;">
+        <span><strong>₹${Number(s.cmp || s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:${isBull ? '#34d399' : '#f87171'};">(${s.move_pct >= 0 ? '+' : ''}${s.move_pct || 0}%)</span></span>
+        <span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;font-size:0.68rem;">${escapeHtml(s.buildup || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP'))} · ${vwapDist >= 0 ? '+' : ''}${vwapDist}% VWAP</span>
+      </div>
+      <div class="ob-chart-box">${_buildObChartSvg(s)}</div>
+      <div class="ob-kv-grid">
+        <div class="ob-kv"><span>OB Zone</span><strong>₹${Number(s.ob_low).toLocaleString('en-IN')} – ₹${Number(s.ob_high).toLocaleString('en-IN')}</strong></div>
+        <div class="ob-kv"><span>RULE &amp; R:R</span><strong>PICK #${s.rank} · ${escapeHtml(s.rr_ratio)}</strong></div>
+        <div class="ob-kv"><span>Z Entry / S1 Stop</span><strong style="color:#fbbf24;">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:#f87171;font-size:0.76rem;">/ ₹${Number(s.sl_invalidation).toLocaleString('en-IN')}</span></div>
+        <div class="ob-kv"><span>Targets R1 / R2</span><strong style="color:#34d399;">₹${Number(s.tp1).toLocaleString('en-IN')} / ₹${Number(s.tp2).toLocaleString('en-IN')}</strong></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.5rem;">
+        <span class="badge ${escapeHtml(s.outcome_badge)}">${escapeHtml(s.outcome_label)}</span>
+        <div>
+          <button type="button" id="ob-insp-oc" class="btn btn-sm" style="margin-right:4px;">Option Chain</button>
+          <button type="button" id="ob-insp-ch" class="btn btn-primary btn-sm">Full 5m Chart</button>
+        </div>
+      </div>
+    `;
+    el.querySelector('#ob-insp-oc')?.addEventListener('click', () => openOptionChainModal(s.symbol));
+    el.querySelector('#ob-insp-ch')?.addEventListener('click', () => openChartModal(s.symbol, '5m', s));
+  }
+
+  async function loadOrderBlockRadar(explicitDate = null) {
+    const dateSelEl = document.getElementById('ob-date-select');
+    const selectedDate = explicitDate !== null ? explicitDate : (state.userSelectedObDate || '');
+    const bullList = document.getElementById('ob-bull-list');
+    const bearList = document.getElementById('ob-bear-list');
+    if (!bullList || !bearList) return;
+    try {
+      const url = selectedDate ? `/api/orderblock/radar?trade_date=${encodeURIComponent(selectedDate)}` : '/api/orderblock/radar';
+      const data = await api(url);
+      const all = data.setups || [];
+      const bullTop = data.bullish_top || all.filter((s) => s.direction === 'LONG').slice(0, 5);
+      const bearTop = data.bearish_top || all.filter((s) => s.direction === 'SHORT').slice(0, 5);
+      _populateSessionSelect(dateSelEl, data.available_dates || [], data.today_date || '', data.trade_date || '', state.userSelectedObDate);
+
+      const sum = data.summary || {};
+      const tabCnt = document.getElementById('tab-ob-count');
+      if (tabCnt) tabCnt.textContent = all.length;
+      const badge = document.getElementById('ob-count-badge');
+      if (badge) badge.textContent = `${all.length} / 10`;
+      const kpiXray = document.getElementById('ob-kpi-xray');
+      if (kpiXray) kpiXray.textContent = `${sum.bullish_count || 0} Bull / ${sum.bearish_count || 0} Bear`;
+      const kpiCh = document.getElementById('ob-kpi-choppy');
+      if (kpiCh) kpiCh.textContent = sum.choppy_filtered || 0;
+      const kpiAct = document.getElementById('ob-kpi-active');
+      if (kpiAct) kpiAct.textContent = sum.active_ob_count || 0;
+
+      const bullCntEl = document.getElementById('ob-bull-cnt');
+      if (bullCntEl) bullCntEl.textContent = bullTop.length;
+      const bearCntEl = document.getElementById('ob-bear-cnt');
+      if (bearCntEl) bearCntEl.textContent = bearTop.length;
+
+      const renderPickList = (container, list, isBull) => {
+        if (!list.length) {
+          container.innerHTML = '<p class="muted" style="text-align:center;padding:1.25rem 0;">No unmitigated 5m OB retests.</p>';
+          return;
+        }
+        container.innerHTML = '';
+        list.forEach((s) => {
+          const row = document.createElement('div');
+          row.className = 'ob-rich-card';
+          row.innerHTML = `
+            <div class="ob-rich-top">
+              <div>
+                <span class="rank-pill ${s.rank <= 3 ? 'rank-top' : ''}">#${s.side_rank || s.rank}</span>
+                <strong style="margin-left:4px;font-size:0.92rem;">${escapeHtml(s.symbol)}</strong>
+                <span class="badge ${isBull ? 'tag-long' : 'tag-short'}" style="font-size:0.62rem;margin-left:3px;">${escapeHtml(s.buildup || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP'))}</span>
+              </div>
+              <span class="muted" style="font-size:0.7rem;">CONF <strong>${s.conf || 85}</strong></span>
+            </div>
+            <div class="ob-rich-mid">
+              <div>
+                <div class="ob-rich-move" style="color:${isBull ? '#34d399' : '#f87171'};">${s.move_pct >= 0 ? '+' : ''}${s.move_pct ?? 0}%</div>
+                <div class="muted" style="font-size:0.68rem;">₹${Number(s.cmp || s.z_entry).toLocaleString('en-IN')} · ${escapeHtml(s.trigger_time)}</div>
+              </div>
+              <div>${_buildSparklineSvg(s.sparkline || [], isBull)}</div>
+            </div>
+            <div class="ob-rich-strip">
+              <div><span>S1 STOP</span><strong>₹${Number(s.sl_invalidation).toLocaleString('en-IN')}</strong></div>
+              <div><span>Z ENTRY</span><strong style="color:#fbbf24;">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong></div>
+              <div><span>R1 TGT</span><strong style="color:#34d399;">₹${Number(s.tp1).toLocaleString('en-IN')}</strong></div>
+              <div><span>R:R</span><strong>${escapeHtml(s.rr_ratio)}</strong></div>
+            </div>
+          `;
+          row.addEventListener('click', () => {
+            document.querySelectorAll('.ob-rich-card').forEach((r) => r.classList.remove('active'));
+            row.classList.add('active');
+            _renderObInspector(s);
+          });
+          container.appendChild(row);
+        });
+      };
+      renderPickList(bullList, bullTop, true);
+      renderPickList(bearList, bearTop, false);
+
+      if (all.length > 0) {
+        _renderObInspector(all[0]);
+      }
+    } catch (err) {
+      bullList.innerHTML = `<p class="muted error">Failed: ${escapeHtml(err.message)}</p>`;
+      bearList.innerHTML = '';
     }
   }
 
@@ -1785,22 +2509,23 @@
       }
     });
 
-    document.getElementById('btn-clear-alerts')?.addEventListener('click', async () => {
-      if (confirm('Clear today\'s live alert history?')) {
-        await api('/api/alerts/clear', { method: 'POST' });
-        state.knownAlertIds.clear();
-        await loadLiveAlerts();
-        toast('Alert history cleared');
-      }
+    document.getElementById('alerts-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedAlertsDate = e.target.value;
+      loadLiveAlerts(e.target.value).catch((err) => toast(err.message));
     });
 
     // HTF Liquidity Radar Controls
-    document.getElementById('liquidity-date-select')?.addEventListener('change', () => {
-      loadLiquidityRadar().catch((err) => toast(err.message));
+    document.getElementById('liquidity-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedLiquidityDate = e.target.value;
+      loadLiquidityRadar(e.target.value).catch((err) => toast(err.message));
     });
 
     document.getElementById('liquidity-status-filter')?.addEventListener('change', () => {
-      loadLiquidityRadar().catch((err) => toast(err.message));
+      loadLiquidityRadar(state.userSelectedLiquidityDate).catch((err) => toast(err.message));
+    });
+
+    document.getElementById('liquidity-ai-filter')?.addEventListener('change', () => {
+      loadLiquidityRadar(state.userSelectedLiquidityDate).catch((err) => toast(err.message));
     });
 
     document.getElementById('btn-refresh-liquidity')?.addEventListener('click', async () => {
@@ -1808,13 +2533,84 @@
       btn.disabled = true;
       btn.textContent = 'Scanning...';
       try {
-        await loadLiquidityRadar();
+        await loadLiquidityRadar(state.userSelectedLiquidityDate);
         toast('Liquidity Radar updated');
       } catch (err) {
         toast(err.message);
       } finally {
         btn.disabled = false;
         btn.textContent = 'Refresh Radar';
+      }
+    });
+
+    // 360 AI Confluence Radar Controls
+    document.getElementById('ai-grade-filter')?.addEventListener('change', () => {
+      loadAiConfluenceRadar(state.userSelectedAiDate).catch((err) => toast(err.message));
+    });
+
+    document.getElementById('ai-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedAiDate = e.target.value;
+      loadAiConfluenceRadar(e.target.value).catch((err) => toast(err.message));
+    });
+
+    document.getElementById('btn-refresh-ai')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-refresh-ai');
+      btn.disabled = true;
+      btn.textContent = 'Analyzing...';
+      try {
+        await loadAiConfluenceRadar(state.userSelectedAiDate);
+        toast('360° AI Confluence Radar updated');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Refresh AI';
+      }
+    });
+
+    // TradeFinder R-Factor Controls
+    document.getElementById('tf-dir-filter')?.addEventListener('change', () => {
+      loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+    });
+    document.getElementById('tf-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedTfDate = e.target.value;
+      loadTradeFinderRadar(e.target.value).catch((err) => toast(err.message));
+    });
+    document.getElementById('btn-refresh-tf')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-refresh-tf');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      try {
+        await loadTradeFinderRadar(state.userSelectedTfDate);
+        toast('TradeFinder R-Factor Top 10 updated');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Refresh TF';
+      }
+    });
+
+    // OrderBlock.com 5m OB Controls
+    document.getElementById('ob-dir-filter')?.addEventListener('change', () => {
+      loadOrderBlockRadar(state.userSelectedObDate).catch((err) => toast(err.message));
+    });
+    document.getElementById('ob-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedObDate = e.target.value;
+      loadOrderBlockRadar(e.target.value).catch((err) => toast(err.message));
+    });
+    document.getElementById('btn-refresh-ob')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-refresh-ob');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      try {
+        await loadOrderBlockRadar(state.userSelectedObDate);
+        toast('OrderBlock 5m Top 10 updated');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Refresh OB';
       }
     });
   }
@@ -1828,6 +2624,9 @@
     initSortableTable('live-alerts-table', 'live-alerts-sort-status');
     initSortableTable('trades-table', 'trades-sort-status');
     initSortableTable('liquidity-table', 'liquidity-sort-status');
+    initSortableTable('ai-table', 'ai-sort-status');
+    initSortableTable('tf-table', 'tf-sort-status');
+    initSortableTable('ob-table', 'ob-sort-status');
     wireEvents();
 
     await Promise.allSettled([
@@ -1837,6 +2636,9 @@
       loadLiveMomentum(),
       loadLiveAlerts(),
       loadLiquidityRadar(),
+      loadAiConfluenceRadar(),
+      loadTradeFinderRadar(),
+      loadOrderBlockRadar(),
       loadPortfolio(),
       loadUniverse(),
     ]);
@@ -1845,11 +2647,12 @@
     setInterval(async () => {
       try {
         await loadLiveAlerts();
-        // Auto-refresh liquidity radar in live market if viewing default / latest date
+        // Auto-refresh liquidity & AI radar in live market if viewing default / latest date
         const dateSel = document.getElementById('liquidity-date-select');
         const defaultDate = dateSel?.options[0]?.value;
-        if (!dateSel || !dateSel.value || dateSel.value === defaultDate) {
+        if (!dateSel || !dateSel.value || dateSel.value === defaultDate || !state.userSelectedLiquidityDate) {
           await loadLiquidityRadar();
+          await loadAiConfluenceRadar();
         }
       } catch {
         // silent background check
