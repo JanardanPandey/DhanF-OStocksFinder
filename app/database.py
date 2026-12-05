@@ -212,6 +212,57 @@ class Database:
                     ON live_alerts(trade_date, epoch_ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_live_alerts_symbol
                     ON live_alerts(symbol, trade_date);
+
+                CREATE TABLE IF NOT EXISTS wf_predictions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    pred_date TEXT NOT NULL,
+                    lookback_window INTEGER NOT NULL,
+                    data_range TEXT NOT NULL,
+                    pred_dir TEXT NOT NULL,
+                    pred_move_pct REAL NOT NULL,
+                    confidence REAL NOT NULL,
+                    key_signals_json TEXT NOT NULL,
+                    market_regime TEXT NOT NULL,
+                    similar_patterns_json TEXT NOT NULL,
+                    actual_dir TEXT NOT NULL,
+                    actual_move_pct REAL NOT NULL,
+                    is_correct INTEGER NOT NULL,
+                    mag_error REAL NOT NULL,
+                    false_signal_reason TEXT NOT NULL DEFAULT '',
+                    important_features_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(symbol, pred_date, lookback_window)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_wf_pred_date
+                    ON wf_predictions(pred_date, lookback_window);
+
+                CREATE TABLE IF NOT EXISTS wf_pattern_memory (
+                    condition_signature TEXT PRIMARY KEY,
+                    sample_count INTEGER NOT NULL,
+                    bullish_pct REAL NOT NULL,
+                    bearish_pct REAL NOT NULL,
+                    false_breakout_pct REAL NOT NULL,
+                    sideways_pct REAL NOT NULL,
+                    avg_move_pct REAL NOT NULL,
+                    best_window INTEGER NOT NULL DEFAULT 30,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS option_chain_snapshots (
+                    symbol TEXT NOT NULL,
+                    trade_date TEXT NOT NULL,
+                    spot_price REAL NOT NULL DEFAULT 0.0,
+                    max_call_oi_strike REAL NOT NULL DEFAULT 0.0,
+                    max_call_oi REAL NOT NULL DEFAULT 0.0,
+                    max_put_oi_strike REAL NOT NULL DEFAULT 0.0,
+                    max_put_oi REAL NOT NULL DEFAULT 0.0,
+                    pcr REAL NOT NULL DEFAULT 1.0,
+                    payload_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (symbol, trade_date)
+                );
                 """
             )
             try:
@@ -652,6 +703,104 @@ class Database:
                 conn.execute("DELETE FROM live_alerts WHERE trade_date = ?", (trade_date,))
             else:
                 conn.execute("DELETE FROM live_alerts")
+
+    def save_wf_predictions(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO wf_predictions (
+                    symbol, pred_date, lookback_window, data_range,
+                    pred_dir, pred_move_pct, confidence, key_signals_json,
+                    market_regime, similar_patterns_json, actual_dir, actual_move_pct,
+                    is_correct, mag_error, false_signal_reason, important_features_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        r["symbol"],
+                        r["pred_date"],
+                        int(r["lookback_window"]),
+                        r["data_range"],
+                        r["pred_dir"],
+                        float(r["pred_move_pct"]),
+                        float(r["confidence"]),
+                        json.dumps(r.get("key_signals", [])),
+                        r.get("market_regime", "NEUTRAL"),
+                        json.dumps(r.get("similar_patterns", {})),
+                        r["actual_dir"],
+                        float(r["actual_move_pct"]),
+                        int(r["is_correct"]),
+                        float(r["mag_error"]),
+                        str(r.get("false_signal_reason", "")),
+                        json.dumps(r.get("important_features", [])),
+                        now,
+                    )
+                    for r in rows
+                ],
+            )
+
+    def save_wf_pattern_memory(self, patterns: list[dict[str, Any]]) -> None:
+        if not patterns:
+            return
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO wf_pattern_memory (
+                    condition_signature, sample_count, bullish_pct, bearish_pct,
+                    false_breakout_pct, sideways_pct, avg_move_pct, best_window, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        p["condition_signature"],
+                        int(p["sample_count"]),
+                        float(p["bullish_pct"]),
+                        float(p["bearish_pct"]),
+                        float(p["false_breakout_pct"]),
+                        float(p["sideways_pct"]),
+                        float(p["avg_move_pct"]),
+                        int(p.get("best_window", 30)),
+                        now,
+                    )
+                    for p in patterns
+                ],
+            )
+
+    def get_wf_pattern_memory(self, condition_signature: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM wf_pattern_memory WHERE condition_signature = ?",
+                (condition_signature,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def save_option_chain_snapshot(self, snap: dict[str, Any]) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO option_chain_snapshots (
+                    symbol, trade_date, spot_price, max_call_oi_strike, max_call_oi,
+                    max_put_oi_strike, max_put_oi, pcr, payload_json, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snap["symbol"].upper(),
+                    snap["trade_date"],
+                    float(snap.get("spot_price", 0.0)),
+                    float(snap.get("max_call_oi_strike", 0.0)),
+                    float(snap.get("max_call_oi", 0.0)),
+                    float(snap.get("max_put_oi_strike", 0.0)),
+                    float(snap.get("max_put_oi", 0.0)),
+                    float(snap.get("pcr", 1.0)),
+                    json.dumps(snap.get("payload", {})),
+                    now,
+                ),
+            )
 
 
 db = Database()

@@ -1109,6 +1109,31 @@ def build_daily_watchlist(symbols: list[str], top_n: int = 40) -> dict[str, Any]
             tags.append("MONSTER DNA")
             reasons.append(f"High-Beta ATR {atr_pct:.2f}% (One-Way DNA)")
 
+        # Camarilla R4 / S4 Confluence with Option Wall or PDH/PDL
+        cam_r4 = d_close + (d_rng * 0.55)
+        cam_s4 = d_close - (d_rng * 0.55)
+        opt_sr = get_option_chain_sr(sym_u, d_close, "LONG", 100)
+        max_ce = float(opt_sr.get("max_call_oi_strike", 0))
+        max_pe = float(opt_sr.get("max_put_oi_strike", 0))
+
+        if max_ce > 0 and abs(cam_r4 - max_ce) / max_ce <= 0.007:
+            bull_pts += 15
+            tags.append("R4/CE COIL")
+            reasons.append(f"Camarilla R4 clustered with Max Call OI (₹{max_ce:,.0f})")
+        elif d_high > 0 and abs(cam_r4 - d_high) / d_high <= 0.007:
+            bull_pts += 12
+            tags.append("R4/PDH COIL")
+            reasons.append(f"Camarilla R4 clustered with PDH (₹{d_high:,.1f})")
+
+        if max_pe > 0 and abs(cam_s4 - max_pe) / max_pe <= 0.007:
+            bear_pts += 15
+            tags.append("S4/PE COIL")
+            reasons.append(f"Camarilla S4 clustered with Max Put OI (₹{max_pe:,.0f})")
+        elif d_low > 0 and abs(cam_s4 - d_low) / d_low <= 0.007:
+            bear_pts += 12
+            tags.append("S4/PDL COIL")
+            reasons.append(f"Camarilla S4 clustered with PDL (₹{d_low:,.1f})")
+
         if t1_ret_pct <= -2.2 and t1_clv >= 0.45:
             bull_pts += 10
             tags.append("OVERSOLD BOUNCE")
@@ -2628,6 +2653,14 @@ def evaluate_and_record_alerts(
 
             # High Risk:Reward Ratio check (min 1.1:1 floor, target 1.8-2.5:1)
             if (reward_pts / max(0.1, risk_pts)) < 1.10:
+                continue
+
+            # Gate 5: Sniper Quality-Only Alert Filter (is_opt_safe already validates last-2-bar 5m RVOL thrust >= 1.25x)
+            if score < 78.0 or rvol < 0.40:
+                continue
+
+            # Gate 6: Option-Buyer Premium Expansion Guard (Skip slow/low-priced grinders where Theta/IV crush eats premium)
+            if not is_opt_safe or ltp < 350.0:
                 continue
 
             # Must be an actionable Entry forming RIGHT NOW:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import datetime
 import io
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -93,6 +94,26 @@ async def _live_alert_monitor_loop() -> None:
             pass
 
 
+async def _radar_prewarm_loop() -> None:
+    """Pre-warms HTF, AI, TradeFinder, and OrderBlock caches in worker threads so UI loads in <50ms."""
+    await asyncio.sleep(3)
+    while True:
+        try:
+            from app.liquidity_engine import get_available_liquidity_dates, scan_point_in_time_liquidity_setups
+            from app.ai_confluence_engine import scan_ai_sniper_setups
+            from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor, scan_orderblock_com_setups
+            avail = await asyncio.to_thread(get_available_liquidity_dates)
+            today_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
+            d = today_ist if today_ist in avail else (avail[0] if avail else today_ist)
+            await asyncio.to_thread(scan_point_in_time_liquidity_setups, d)
+            await asyncio.to_thread(scan_ai_sniper_setups, d)
+            await asyncio.to_thread(scan_tradefinder_rfactor, d)
+            await asyncio.to_thread(scan_orderblock_com_setups, d)
+        except Exception:
+            pass
+        await asyncio.sleep(55)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await dhan_client.sync_fno_universe(force=False)
@@ -104,12 +125,14 @@ async def lifespan(_app: FastAPI):
     startup_scan = asyncio.create_task(scanner.scan_universe())
     mtm_task = asyncio.create_task(_mtm_loop())
     alert_task = asyncio.create_task(_live_alert_monitor_loop())
+    prewarm_task = asyncio.create_task(_radar_prewarm_loop())
     try:
         yield
     finally:
         startup_scan.cancel()
         mtm_task.cancel()
         alert_task.cancel()
+        prewarm_task.cancel()
         await dhan_feed.stop()
 
 
@@ -273,12 +296,24 @@ async def refresh_live_momentum_watchlist() -> dict[str, Any]:
 
 
 @app.get("/api/alerts/live")
-async def get_live_alerts_feed(
+def get_live_alerts_feed(
     trade_date: str | None = Query(default=None),
     event_type: str | None = Query(default=None),
-    limit: int = Query(default=150, ge=1, le=500),
+    limit: int = Query(default=250, ge=1, le=1000),
 ) -> dict[str, Any]:
-    alerts = db.get_live_alerts(trade_date=trade_date, limit=limit)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    today_str = datetime.datetime.now(tz_ist).date().isoformat()
+
+    with db.connect() as conn:
+        date_rows = conn.execute(
+            "SELECT DISTINCT trade_date FROM live_alerts ORDER BY trade_date DESC LIMIT 30"
+        ).fetchall()
+    avail_dates = [r["trade_date"] for r in date_rows if r["trade_date"]]
+    if today_str not in avail_dates:
+        avail_dates.insert(0, today_str)
+
+    active_date = trade_date or avail_dates[0]
+    alerts = db.get_live_alerts(trade_date=active_date, limit=limit)
     if event_type and event_type != "ALL":
         ev_u = event_type.upper()
         if ev_u == "BREAKOUTS":
@@ -297,19 +332,21 @@ async def get_live_alerts_feed(
             alerts = [a for a in alerts if str(a.get("event_type", "")).upper() == ev_u]
     return {
         "total": len(alerts),
-        "trade_date": trade_date,
+        "trade_date": active_date,
+        "available_dates": avail_dates,
+        "today_date": today_str,
         "alerts": alerts,
     }
 
 
 @app.post("/api/alerts/clear")
 async def clear_live_alerts(trade_date: str | None = Query(default=None)) -> dict[str, Any]:
-    db.clear_live_alerts(trade_date=trade_date)
-    return {"ok": True, "message": "Live alerts cleared"}
+    # Alert deletion permanently disabled to protect historical audit trail
+    return {"ok": False, "message": "Alert deletion is permanently disabled to preserve audit history"}
 
 
 @app.get("/api/liquidity/radar")
-async def get_liquidity_radar(
+def get_liquidity_radar(
     trade_date: str | None = Query(default=None),
     min_rr: float = Query(default=2.0),
     min_reward_pts: float = Query(default=10.0),
@@ -342,6 +379,96 @@ async def get_symbol_option_chain(symbol: str) -> dict[str, Any]:
 @app.get("/api/websocket/status")
 async def get_websocket_feed_status() -> dict[str, Any]:
     return dhan_feed.get_status()
+
+
+@app.get("/api/ai/model-info")
+async def get_ai_model_info() -> dict[str, Any]:
+    from app.ai_confluence_engine import get_confluence_model
+    bundle = get_confluence_model()
+    if not bundle:
+        return {"status": "unloaded", "model": None}
+    return {
+        "status": "loaded",
+        "trained_at": bundle.get("trained_at"),
+        "metrics": bundle.get("metrics"),
+        "top_features": bundle.get("top_features"),
+        "feature_count": len(bundle.get("feature_names", [])),
+    }
+
+
+@app.post("/api/ai/reload-model")
+async def reload_ai_model() -> dict[str, Any]:
+    from app.ai_confluence_engine import reload_confluence_model
+    bundle = reload_confluence_model()
+    return {
+        "status": "success" if bundle else "error",
+        "trained_at": bundle.get("trained_at") if bundle else None,
+        "metrics": bundle.get("metrics") if bundle else None,
+    }
+
+
+@app.get("/api/ai/self-learning/status")
+async def get_self_learning_status() -> dict[str, Any]:
+    from app.self_learning_engine import load_learning_registry
+    return load_learning_registry()
+
+
+@app.post("/api/ai/self-learning/run")
+async def trigger_self_learning(
+    date: str | None = Query(default=None),
+    no_retrain: bool = Query(default=False),
+) -> dict[str, Any]:
+    from app.self_learning_engine import run_daily_pipeline
+    return run_daily_pipeline(trade_date=date, auto_retrain=not no_retrain)
+
+
+@app.get("/api/ai/walk-forward-report")
+async def get_walk_forward_report() -> dict[str, Any]:
+    from app.walk_forward_learning_engine import get_wf_learning_report
+    return get_wf_learning_report()
+
+
+@app.get("/api/ai/setups")
+def get_ai_sniper_setups(trade_date: str | None = Query(default=None)) -> dict[str, Any]:
+    from app.ai_confluence_engine import scan_ai_sniper_setups
+    from app.liquidity_engine import get_available_liquidity_dates
+    from datetime import datetime, timezone, timedelta
+    avail = get_available_liquidity_dates()
+    today_ist = datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+    d = trade_date or (today_ist if today_ist in avail else (avail[0] if avail else today_ist))
+    setups = scan_ai_sniper_setups(d)
+    return {
+        "ok": True,
+        "trade_date": str(d),
+        "today_date": today_ist,
+        "available_dates": avail,
+        "count": len(setups),
+        "setups": setups,
+    }
+
+
+@app.get("/api/tradefinder/radar")
+def get_tradefinder_radar(
+    trade_date: str | None = Query(default=None),
+    top_n: int = Query(default=10, ge=1, le=20),
+) -> dict[str, Any]:
+    from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
+    return {"ok": True, **scan_tradefinder_rfactor(trade_date=trade_date, top_n=top_n)}
+
+
+@app.get("/api/orderblock/radar")
+def get_orderblock_radar(
+    trade_date: str | None = Query(default=None),
+    top_n: int = Query(default=10, ge=1, le=20),
+) -> dict[str, Any]:
+    from app.tradefinder_orderblock_engine import scan_orderblock_com_setups
+    return {"ok": True, **scan_orderblock_com_setups(trade_date=trade_date, top_n=top_n)}
+
+
+@app.post("/api/ai/walk-forward/run")
+async def run_walk_forward_endpoint(lookback_days: int = Query(default=500, ge=90, le=1200)) -> dict[str, Any]:
+    from app.walk_forward_learning_engine import run_multi_window_walk_forward
+    return run_multi_window_walk_forward(lookback_days=lookback_days)
 
 
 @app.get("/api/watchlist/csv")

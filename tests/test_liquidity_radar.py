@@ -85,12 +85,17 @@ def test_liquidity_seeded_detection_and_api():
     assert "outcome" in first
     assert "outcome_label" in first
     assert "current_pnl" in first
+    assert "ai_score" in first
+    assert "ai_grade" in first
+    assert "ai_verdict" in first
+    assert "ai_drivers" in first
+    assert 0.0 <= first["ai_score"] <= 100.0
 
     # Test outcome filtering
     active_setups = scan_point_in_time_liquidity_setups("2026-11-18", min_rr=1.5, min_reward_pts=5.0, outcome_filter="ACTIVE")
     assert isinstance(active_setups, list)
 
-    # API test
+    # API test with explicit date
     client = TestClient(app)
     res = client.get("/api/liquidity/radar?trade_date=2026-11-18&outcome=ALL")
     assert res.status_code == 200
@@ -100,3 +105,12 @@ def test_liquidity_seeded_detection_and_api():
     assert "available_dates" in data
     assert "2026-11-18" in data["available_dates"]
     assert data["count"] >= 1
+
+    # API test without trade_date (must default to today or latest available date, not hardcoded 18)
+    res_default = client.get("/api/liquidity/radar")
+    assert res_default.status_code == 200
+    data_default = res_default.json()
+    assert data_default["ok"] is True
+    assert data_default["trade_date"] == data_default.get("today_date") or data_default["trade_date"] == data_default["available_dates"][0]
+    assert "available_dates" in data_default
+    assert len(data_default["available_dates"]) > 0
