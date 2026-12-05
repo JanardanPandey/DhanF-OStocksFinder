@@ -1731,10 +1731,13 @@ def _scan_ai_sniper_setups_impl(
         span_l = (cam_r4 - min(std_p, cam_r2)) / std_p * 100.0 if (std_p > 0 and cam_r4 > 0 and cam_r2 > 0) else 99.0
         span_s = (max(std_p, cam_s2) - cam_s4) / std_p * 100.0 if (std_p > 0 and cam_s4 > 0 and cam_s2 > 0) else 99.0
 
+        b0_hi = float(full_df.iloc[0]["high"])
+        b0_lo = float(full_df.iloc[0]["low"])
         min_day_vol = float(full_df["volume"].iloc[:3].min()) if len(full_df) >= 3 else float("inf")
         pct_930 = ((float(full_df.iloc[2]["close"]) - pdc_p) / pdc_p * 100.0) if (len(full_df) >= 3 and pdc_p > 0) else 0.0
         lvp_bias = "LONG" if (0.80 <= pct_930 < 5.0) else ("SHORT" if (-5.0 < pct_930 <= -0.80) else None)
         pending_lvp = None  # (entry, sl, vwap_ok)
+        cand_setups_seen: dict[str, list[str]] = {}
 
         max_bar = min(16, len(full_df))
         for t in range(1, max_bar):
@@ -1752,6 +1755,14 @@ def _scan_ai_sniper_setups_impl(
             rng = max(0.05, h - l)
             tf_t = bar_tf_ctx.get(t, {})
             sym_rf = float(tf_t.get("rf_map", {}).get(sym, 0.0))
+
+            # Bar-0 Invalidation Guard: if 3-bar morning drive fails & breaks Bar-0 opposite extreme, cancel LVP bias only
+            if lvp_bias == "LONG" and t >= 3 and l < b0_lo:
+                lvp_bias = None
+                pending_lvp = None
+            elif lvp_bias == "SHORT" and t >= 3 and h > b0_hi:
+                lvp_bias = None
+                pending_lvp = None
 
             # Check Lowest-Vol Pullback (09:30 - 10:30 IST, t = 3..15)
             lvp_hit: tuple[str, str, float, float] | None = None
@@ -1886,12 +1897,37 @@ def _scan_ai_sniper_setups_impl(
 
             for direction, tt, ov_entry, ov_sl in cands:
                 key = f"{sym}_{direction}"
+                stack = cand_setups_seen.setdefault(key, [])
+                is_new_stack_item = tt not in stack
+                if is_new_stack_item:
+                    stack.append(tt)
+
                 if key in taken:
+                    if is_new_stack_item and len(stack) >= 2:
+                        ex = taken[key]
+                        base_sc = int(ex.get("_base_score", ex.get("ai_score", 70)))
+                        stack_bonus = 12 if len(stack) >= 3 else 8
+                        new_sc = min(99, base_sc + stack_bonus)
+                        ex["ai_score"] = new_sc
+                        ex["ai_grade"] = "A+" if new_sc >= 80 else ("A" if new_sc >= 70 else "B")
+                        ex["setup_count"] = len(stack)
+                        ex["setup_stack"] = list(stack)
+                        ex["setup_name"] = f"{stack[0]} (+{len(stack)-1}x)"
+                        drvs = [d for d in (ex.get("ai_drivers") or []) if not str(d).startswith("🔥 ") or "Multi-Setup Confluence" not in str(d)]
+                        drvs.insert(0, f"🔥 {len(stack)}x Multi-Setup Confluence ({', '.join(stack)}) (+{stack_bonus})")
+                        ex["ai_drivers"] = drvs
                     continue
+
                 ai_res = score_setup_confluence(sub_df, t, levels, direction, mb)
-                sc = int(ai_res["confluence_score"])
+                base_sc = int(ai_res["confluence_score"])
+                stack_bonus = (12 if len(stack) >= 3 else (8 if len(stack) == 2 else 0))
+                sc = min(99, base_sc + stack_bonus)
                 if sc < min_score:
                     continue
+                drvs_list = list(ai_res["key_drivers"])
+                if len(stack) >= 2:
+                    drvs_list.insert(0, f"🔥 {len(stack)}x Multi-Setup Confluence ({', '.join(stack)}) (+{stack_bonus})")
+                grade_eff = "A+" if sc >= 80 else ("A" if sc >= 70 else ai_res["confidence_grade"])
 
                 bar_ts = int(bar["ts"])
                 t_str = datetime.datetime.fromtimestamp(bar_ts, tz=tz_ist).strftime("%H:%M IST")
@@ -1934,7 +1970,9 @@ def _scan_ai_sniper_setups_impl(
                 taken[key] = {
                     "symbol": sym,
                     "direction": direction,
-                    "setup_name": tt,
+                    "setup_name": f"{stack[0]} (+{len(stack)-1}x)" if len(stack) >= 2 else tt,
+                    "setup_count": len(stack),
+                    "setup_stack": list(stack),
                     "trigger_time": disp_time,
                     "epoch_ts": disp_ts,
                     "entry_price": round(ent_px, 2),
@@ -1945,9 +1983,10 @@ def _scan_ai_sniper_setups_impl(
                     "reward_pts": reward_pts,
                     "rr_ratio": rr_str,
                     "ai_score": sc,
-                    "ai_grade": ai_res["confidence_grade"],
+                    "_base_score": base_sc,
+                    "ai_grade": grade_eff,
                     "ai_verdict": ai_res["verdict"],
-                    "ai_drivers": ai_res["key_drivers"],
+                    "ai_drivers": drvs_list,
                     "t1_location_state": ai_res.get("t1_location_state", ""),
                     "t1_location_summary": ai_res.get("t1_location_summary", ""),
                     "air_pocket_headroom_pct": ai_res.get("air_pocket_headroom_pct", 0.0),
