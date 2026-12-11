@@ -1429,9 +1429,18 @@ def score_setup_confluence(
     }
 
 
-def _is_option_buyer_sniper(ml_prob: float, stack: list[str]) -> bool:
+def _is_option_buyer_sniper(
+    ml_prob: float,
+    stack: list[str],
+    direction: str = "",
+    htf_trend_label: str = "",
+) -> bool:
     """Option-Buyer Sniper (20-day PF 4.37): Pure ML >= 65% + 2x/3x Stacked, or Lowest-Vol Pullback (ML >= 60%)."""
     if not stack:
+        return False
+    if direction == "LONG" and htf_trend_label == "STRONG_BEARISH":
+        return False
+    if direction == "SHORT" and htf_trend_label == "STRONG_BULLISH":
         return False
     non_rev = [x for x in stack if x not in ("Call Wall Defense", "Put Wall Defense")]
     if not non_rev:
@@ -1931,13 +1940,13 @@ def _scan_ai_sniper_setups_impl(
             pe_def = bool(max_pe > 0 and abs(l - max_pe) / max_pe <= 0.006 and (c > o or (min(o, c) - l) / rng >= 0.40) and c >= cw * 0.999)
             ce_sqz = bool(max_ce > 0 and c >= max_ce and (c - max_ce) / max_ce <= 0.015 and c > o and c > cw)
             pe_sqz = bool(max_pe > 0 and c <= max_pe and (max_pe - c) / max_pe <= 0.015 and c < o and c < cw)
-            od_l = bool(t == 1 and (o - l) <= 0.15 * rng and c > o)
-            od_s = bool(t == 1 and (h - o) <= 0.15 * rng and c < o)
 
             # Early One-Way Staircase & Contraction BO triggers (09:25 - 10:00 IST)
             cum_hi = float(sub_df["high"].max())
             cum_lo = float(sub_df["low"].min())
             stair_val = abs(c - o0) / max(0.1, cum_hi - cum_lo) if o0 > 0 else 0.0
+            od_l = bool(t == 1 and (o - l) <= 0.15 * rng and c > o and sym_rf >= 2.0 and stair_val >= 0.85 and bar_vol_r >= 1.5)
+            od_s = bool(t == 1 and (h - o) <= 0.15 * rng and c < o and sym_rf >= 2.0 and stair_val >= 0.85 and bar_vol_r >= 1.5)
             base_lo = float(sub_df["low"].iloc[:3].min()) if t >= 2 else cum_lo
             base_hi = float(sub_df["high"].iloc[:3].max()) if t >= 2 else cum_hi
             base_hold_l = bool(t >= 2 and cum_lo >= base_lo * 0.999 and c > o0)
@@ -1957,7 +1966,7 @@ def _scan_ai_sniper_setups_impl(
             chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or move_pdc_pct >= 3.0)
 
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or hold_r4 or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
                     "Camarilla R4 Cross" if fresh_r4
                     else ("Pivot Launchpad" if pivot_lp_l
@@ -1967,7 +1976,7 @@ def _scan_ai_sniper_setups_impl(
                     else ("Put Wall Defense" if pe_def
                     else ("5M Open-Drive" if od_l
                     else ("Early Staircase Momentum" if stair_l
-                    else ("Contraction Breakout" if (contr_bo_l and base_hold_l) else "Camarilla R4 Hold"))))))))
+                    else "Contraction Breakout")))))))
                 )
                 cands.append(("LONG", tt, None, None))
             if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_s4 or pivot_lp_s or cluster_bo_s or p_to_s2 or pe_sqz or ce_def or od_s or hold_s4 or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
@@ -2016,7 +2025,9 @@ def _scan_ai_sniper_setups_impl(
                         ex["setup_stack"] = list(stack)
                         ex["setup_name"] = f"{stack[0]} (+{len(stack)-1}x)"
                         ex["is_lvp"] = ("Lowest-Vol Pullback" in stack)
-                        ex["is_option_buyer_sniper"] = _is_option_buyer_sniper(float(ex.get("ml_prob", 0.0)), stack)
+                        ex["is_option_buyer_sniper"] = _is_option_buyer_sniper(
+                            float(ex.get("ml_prob", 0.0)), stack, direction, str(levels.get("htf_trend_label") or "")
+                        )
                         drvs = [d for d in (ex.get("ai_drivers") or []) if not str(d).startswith("🔥 ") or "Multi-Setup Confluence" not in str(d)]
                         drvs.insert(0, f"🔥 {len(stack)}x Multi-Setup Confluence ({', '.join(stack)}) (+{stack_bonus})")
                         ex["ai_drivers"] = drvs
@@ -2099,7 +2110,9 @@ def _scan_ai_sniper_setups_impl(
                     "_base_score": base_sc,
                     "ai_grade": grade_eff,
                     "is_lvp": ("Lowest-Vol Pullback" in stack),
-                    "is_option_buyer_sniper": _is_option_buyer_sniper(float(ai_res.get("ml_prob", 0.0)), stack),
+                    "is_option_buyer_sniper": _is_option_buyer_sniper(
+                        float(ai_res.get("ml_prob", 0.0)), stack, direction, str(levels.get("htf_trend_label") or "")
+                    ),
                     "ai_verdict": ai_res["verdict"],
                     "ai_drivers": drvs_list,
                     "t1_location_state": ai_res.get("t1_location_state", ""),

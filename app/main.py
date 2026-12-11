@@ -84,16 +84,6 @@ async def _mtm_loop() -> None:
             pass
 
 
-async def _live_alert_monitor_loop() -> None:
-    """Continuously evaluates live momentum candidates and records new alerts."""
-    while True:
-        await asyncio.sleep(25)
-        try:
-            await scanner.refresh_live_momentum()
-        except Exception:
-            pass
-
-
 async def _radar_prewarm_loop() -> None:
     """Pre-warms HTF, AI, TradeFinder, and OrderBlock caches in worker threads so UI loads in <50ms."""
     await asyncio.sleep(3)
@@ -146,17 +136,13 @@ async def lifespan(_app: FastAPI):
     await scanner.build_watchlist(top_n=40)
     await scanner.refresh_live_momentum()
     await dhan_feed.start()
-    startup_scan = asyncio.create_task(scanner.scan_universe())
     mtm_task = asyncio.create_task(_mtm_loop())
-    alert_task = asyncio.create_task(_live_alert_monitor_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
     retrain_task = asyncio.create_task(_auto_retrain_loop())
     try:
         yield
     finally:
-        startup_scan.cancel()
         mtm_task.cancel()
-        alert_task.cancel()
         prewarm_task.cancel()
         retrain_task.cancel()
         await dhan_feed.stop()

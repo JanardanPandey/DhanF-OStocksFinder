@@ -130,6 +130,15 @@
         loadLiveAlerts().catch((err) => toast(err.message));
       }
       if (tab.dataset.panel === 'panel-liquidity') {
+        state.liqPreset = tab.dataset.liqPreset || 'ALL';
+        const capEl = document.getElementById('liquidity-caption');
+        if (capEl) {
+          capEl.textContent = state.liqPreset === 'CONFIRMED_REVERSALS'
+            ? '🔄 Confirmed HTF Reversals (Body ≥70% + VWAP + RVOL ≥1.0x | 95.3% +1R · Trail SL to Cost @ +1R)'
+            : (state.liqPreset === 'CONFIRMED_BREAKOUTS'
+              ? '🚀 Confirmed HTF Breakouts (Color + VWAP + Daily EMA20 + Body ≥55% + RVOL ≥1.0x | 100% +1R)'
+              : '🎯 HTF Liquidity Radar (Daily & Weekly BSL / SSL)');
+        }
         loadLiquidityRadar().catch((err) => toast(err.message));
       }
       if (tab.dataset.panel === 'panel-ai') {
@@ -142,7 +151,6 @@
           const titles = {
             ALL: '🤖 360° Institutional AI Confluence Command Center',
             OPTION_BUYER_SNIPER: '🎯 Option Buyer Sniper (Pure ML ≥65% + Stacked / LVP)',
-            PURE_AI: '🧠 Pure AI Ranking (Raw LightGBM Probability ≥60%)',
             LVP: '📉 Lowest-Vol Pullback Strategy (09:30–10:30 Continuation)',
             PIVOT_CROSS: '🔀 VWAP Crossing Pivot R2 / S2 / R4 / S4 (Exact Crossover Entries)',
           };
@@ -1237,7 +1245,17 @@
       if (selectedStatus && selectedStatus !== 'ALL') {
         url += (url.includes('?') ? '&' : '?') + `outcome=${encodeURIComponent(selectedStatus)}`;
       }
-      const data = await api(url);
+      state.liqCache = state.liqCache || {};
+      const cachedLiq = state.liqCache[url];
+      let data = cachedLiq ? cachedLiq.data : null;
+      if (!data) {
+        data = await api(url);
+        state.liqCache[url] = { ts: Date.now(), data };
+      } else if (Date.now() - cachedLiq.ts > 60000) {
+        api(url).then((fresh) => {
+          state.liqCache[url] = { ts: Date.now(), data: fresh };
+        }).catch(() => {});
+      }
       let setups = data.setups || [];
       // Apply AI Confluence Grade filter
       if (selectedAi === 'GRADE_A_PLUS') {
@@ -1246,8 +1264,18 @@
         setups = setups.filter((s) => (s.ai_score || 0) >= 60);
       }
 
-      // Ensure latest / newest setups and LIVE approaching alerts are displayed on top
-      setups.sort((a, b) => (b.epoch_ts || 0) - (a.epoch_ts || 0));
+      const allLiqCount = setups.length;
+      const revLiqCount = setups.filter((s) => s.is_confirmed_reversal).length;
+      const boLiqCount = setups.filter((s) => s.is_confirmed_breakout).length;
+      if (state.liqPreset === 'CONFIRMED_REVERSALS') {
+        setups = setups.filter((s) => s.is_confirmed_reversal === true);
+        setups.sort((a, b) => (Number(b.is_max_acc_reversal ? 1 : 0) - Number(a.is_max_acc_reversal ? 1 : 0)) || ((b.epoch_ts || 0) - (a.epoch_ts || 0)));
+      } else if (state.liqPreset === 'CONFIRMED_BREAKOUTS') {
+        setups = setups.filter((s) => s.is_confirmed_breakout === true);
+        setups.sort((a, b) => (Number(b.is_max_acc_breakout ? 1 : 0) - Number(a.is_max_acc_breakout ? 1 : 0)) || ((b.epoch_ts || 0) - (a.epoch_ts || 0)));
+      } else {
+        setups.sort((a, b) => (b.epoch_ts || 0) - (a.epoch_ts || 0));
+      }
       const avail = data.available_dates || [];
       const todayStr = data.today_date || '';
       const activeDate = data.trade_date || avail[0] || todayStr;
@@ -1280,7 +1308,11 @@
       const badge = document.getElementById('liquidity-count-badge');
       if (badge) badge.textContent = `${setups.length} setups`;
       const tabCount = document.getElementById('tab-liquidity-count');
-      if (tabCount) tabCount.textContent = setups.length;
+      if (tabCount) tabCount.textContent = allLiqCount;
+      const revTabCount = document.getElementById('tab-reversals-count');
+      if (revTabCount) revTabCount.textContent = revLiqCount;
+      const boTabCount = document.getElementById('tab-breakouts-count');
+      if (boTabCount) boTabCount.textContent = boLiqCount;
 
       if (!setups.length) {
         const isToday = (data.trade_date === data.today_date);
@@ -1332,6 +1364,15 @@
         const optLiquidityBadge = s.opt_liquidity_badge
           ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? '#34d399' : '#fbbf24'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
           : '';
+        const revConfBadge = s.is_confirmed_reversal
+          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
+          : '';
+        const maxAccBadge = (s.is_max_acc_reversal || s.is_max_acc_breakout)
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:#fde68a;border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
+          : '';
+        const boConfBadge = s.is_confirmed_breakout
+          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
+          : '';
 
         tr.innerHTML = `
           <td data-value="${s.epoch_ts || 0}">
@@ -1353,8 +1394,11 @@
               ${archBadge}
               ${oiBadge}
               ${optLiquidityBadge}
+              ${revConfBadge}
+              ${boConfBadge}
+              ${maxAccBadge}
             </div>
-            ${s.candle_pattern ? `<div style="font-size:0.75rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.candle_pattern)}</div>` : ''}
+            ${(s.entry_candle_pattern || s.candle_pattern) ? `<div style="font-size:0.75rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.entry_candle_pattern || s.candle_pattern)}${s.reversal_metrics && !s.is_confirmed_reversal ? ` <span class="muted">(${escapeHtml(s.reversal_metrics)})</span>` : ''}</div>` : ''}
             <div class="muted" style="font-size:0.72rem;margin-top:0.15rem;">${escapeHtml(s.notes || '')}</div>
           </td>
           <td data-value="${s.entry_price}">
@@ -1482,8 +1526,6 @@
       if (tabAiCount) tabAiCount.textContent = allSetups.length;
       const tabOptEl = document.getElementById('tab-opt-sniper-count');
       if (tabOptEl) tabOptEl.textContent = allSetups.filter((s) => Boolean(s.is_option_buyer_sniper)).length;
-      const tabPureEl = document.getElementById('tab-pure-ai-count');
-      if (tabPureEl) tabPureEl.textContent = allSetups.filter((s) => Number(s.ml_prob || 0) >= 60).length;
       const tabLvpEl = document.getElementById('tab-lvp-count');
       if (tabLvpEl) tabLvpEl.textContent = allSetups.filter((s) => Boolean(s.is_lvp) || _hasSetupMatch(s, ['lowest-vol pullback'])).length;
       const PIVOT_CROSS_KEYS = ['camarilla r4 cross', 'camarilla s4 cross', 'pivot p→r2 cross', 'pivot p→s2 cross', 'pivot launchpad', 'tight cluster bo'];
@@ -1514,8 +1556,6 @@
         displaySetups = displaySetups.filter((s) => Boolean(s.is_best_of_day));
       } else if (selectedGrade === 'OPTION_BUYER_SNIPER') {
         displaySetups = displaySetups.filter((s) => Boolean(s.is_option_buyer_sniper));
-      } else if (selectedGrade === 'PURE_AI') {
-        displaySetups = displaySetups.filter((s) => Number(s.ml_prob || 0) >= 60);
       } else if (selectedGrade === 'LVP') {
         displaySetups = displaySetups.filter((s) => Boolean(s.is_lvp) || _hasSetupMatch(s, ['lowest-vol pullback']));
       } else if (selectedGrade === 'PIVOT_CROSS') {
@@ -1584,6 +1624,15 @@
 
         const optLiquidityBadge = s.opt_liquidity_badge
           ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? '#34d399' : '#fbbf24'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
+          : '';
+        const revConfBadge = s.is_confirmed_reversal
+          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
+          : '';
+        const maxAccBadge = (s.is_max_acc_reversal || s.is_max_acc_breakout)
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:#fde68a;border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
+          : '';
+        const boConfBadge = s.is_confirmed_breakout
+          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
           : '';
 
         const bestDayBadge = s.is_best_of_day
@@ -1695,7 +1744,17 @@
     if (!vbarEl || !beaconTbody || !boostTbody) return;
     try {
       const url = selectedDate ? `/api/tradefinder/radar?trade_date=${encodeURIComponent(selectedDate)}` : '/api/tradefinder/radar';
-      const data = await api(url);
+      state.liqCache = state.liqCache || {};
+      const cachedLiq = state.liqCache[url];
+      let data = cachedLiq ? cachedLiq.data : null;
+      if (!data) {
+        data = await api(url);
+        state.liqCache[url] = { ts: Date.now(), data };
+      } else if (Date.now() - cachedLiq.ts > 60000) {
+        api(url).then((fresh) => {
+          state.liqCache[url] = { ts: Date.now(), data: fresh };
+        }).catch(() => {});
+      }
       const all = data.setups || [];
       _populateSessionSelect(dateSelEl, data.available_dates || [], data.today_date || '', data.trade_date || '', state.userSelectedTfDate);
 
@@ -2007,7 +2066,17 @@
     if (!bullList || !bearList) return;
     try {
       const url = selectedDate ? `/api/orderblock/radar?trade_date=${encodeURIComponent(selectedDate)}` : '/api/orderblock/radar';
-      const data = await api(url);
+      state.liqCache = state.liqCache || {};
+      const cachedLiq = state.liqCache[url];
+      let data = cachedLiq ? cachedLiq.data : null;
+      if (!data) {
+        data = await api(url);
+        state.liqCache[url] = { ts: Date.now(), data };
+      } else if (Date.now() - cachedLiq.ts > 60000) {
+        api(url).then((fresh) => {
+          state.liqCache[url] = { ts: Date.now(), data: fresh };
+        }).catch(() => {});
+      }
       const all = data.setups || [];
       const bullTop = data.bullish_top || all.filter((s) => s.direction === 'LONG').slice(0, 5);
       const bearTop = data.bearish_top || all.filter((s) => s.direction === 'SHORT').slice(0, 5);
@@ -2255,7 +2324,7 @@
       try {
         const res = await api('/api/scan', { method: 'POST', body: JSON.stringify({}) });
         toast(`Scanned ${res.scanned_count} F&O stocks → ${res.setups_count} ranked setups`);
-        await Promise.all([loadSetups(), loadWatchlist(), loadLiveMomentum(), loadPortfolio()]);
+        await Promise.all([loadWatchlist(), loadLiveMomentum(), loadPortfolio()]);
       } catch (err) {
         toast(err.message);
       } finally {
@@ -2621,6 +2690,7 @@
       btn.disabled = true;
       btn.textContent = 'Scanning...';
       try {
+        state.liqCache = {};
         await loadLiquidityRadar(state.userSelectedLiquidityDate);
         toast('Liquidity Radar updated');
       } catch (err) {
@@ -2719,10 +2789,8 @@
 
     await Promise.allSettled([
       refreshHealth(),
-      loadSetups(),
       loadWatchlist(),
       loadLiveMomentum(),
-      loadLiveAlerts(),
       loadLiquidityRadar(),
       loadAiConfluenceRadar(),
       loadTradeFinderRadar(),
@@ -2731,10 +2799,9 @@
       loadUniverse(),
     ]);
 
-    // Periodic Live Alert, Momentum & Liquidity Poller (every 18 seconds)
+    // Periodic Live Liquidity & AI Radar Poller (every 18 seconds)
     setInterval(async () => {
       try {
-        await loadLiveAlerts();
         // Auto-refresh liquidity & AI radar in live market if viewing default / latest date
         const dateSel = document.getElementById('liquidity-date-select');
         const defaultDate = dateSel?.options[0]?.value;
