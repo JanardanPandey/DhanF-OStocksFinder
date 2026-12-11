@@ -6,7 +6,7 @@
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
   <link rel="stylesheet" href="/static/styles.css?v=20261204_ob_clean" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261204_ob_clean" defer></script>
+  <script src="/static/app.js?v=20261211_v10" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -56,8 +56,20 @@
         <button type="button" role="tab" id="tab-liquidity" aria-selected="false" tabindex="-1" data-panel="panel-liquidity">
           🎯 HTF (<span id="tab-liquidity-count">0</span>)
         </button>
-        <button type="button" role="tab" id="tab-ai" aria-selected="false" tabindex="-1" data-panel="panel-ai">
+        <button type="button" role="tab" id="tab-ai" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="ALL">
           🤖 AI (<span id="tab-ai-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-opt-sniper" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="OPTION_BUYER_SNIPER">
+          🎯 Option Sniper (<span id="tab-opt-sniper-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-pure-ai" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="PURE_AI">
+          🧠 Pure AI (<span id="tab-pure-ai-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-lvp" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="LVP">
+          📉 Low-Vol Pullback (<span id="tab-lvp-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-pivot-cross" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="PIVOT_CROSS">
+          🔀 VWAP×Pivot R2/S2/R4/S4 (<span id="tab-pivot-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-ideas" aria-selected="false" tabindex="-1" data-panel="panel-ideas">
           📐 SMC Swing (<span id="tab-ideas-count">0</span>)
@@ -522,6 +534,10 @@
                   <select id="ai-grade-filter">
                     <option value="ALL" selected>All Setups (Ranked by AI Score) 🏆</option>
                     <option value="BEST_OF_DAY">🏆 Best of the Day (Early) Only</option>
+                    <option value="OPTION_BUYER_SNIPER">🎯 Option Buyer Sniper (Pure ML + Stacked)</option>
+                    <option value="PURE_AI">🧠 Pure AI Only (ML Prob ≥60%)</option>
+                    <option value="LVP">📉 Lowest-Vol Pullback Only</option>
+                    <option value="PIVOT_CROSS">🔀 VWAP Crossing Pivot R2/S2/R4/S4 Only</option>
                     <option value="GRADE_A">Grade A &amp; Above (≥60%) 🔥</option>
                     <option value="GRADE_A_PLUS">Grade A+ Only (≥75%) 🚀</option>
                   </select>

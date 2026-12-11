@@ -560,13 +560,23 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
     for sec_k in sector_stocks:
         sector_stocks[sec_k].sort(key=lambda x: (x["r_factor"], x["turnover_cr"]), reverse=True)
 
-    breakout_beacon = sorted(all_tf, key=lambda x: x["epoch_ts"], reverse=True)[:15]
+    # Separate Breakout Beacon (Contraction BO) from Intraday Boost (PDH/PDL Pullback) so both panels never duplicate
+    breakout_beacon = sorted(
+        [x for x in all_tf if x.get("signal_type") == "Contraction BO"],
+        key=lambda x: x["epoch_ts"],
+        reverse=True,
+    )[:15]
+    intraday_boost = sorted(
+        [x for x in all_tf if x.get("signal_type") != "Contraction BO"],
+        key=lambda x: (-int(x.get("epoch_ts", 0)), -float(x.get("r_factor", 0))),
+    )
 
     res = {
         "trade_date": active_date,
         "today_date": today_str,
         "available_dates": avail_dates,
-        "setups": all_tf,
+        "setups": intraday_boost,
+        "all_setups": all_tf,
         "bullish_top": bullish_top,
         "bearish_top": bearish_top,
         "sector_scope": sector_scope,
@@ -579,10 +589,12 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
             "bullish_count": bull_cnt,
             "bearish_count": bear_cnt,
             "sentiment_pct": round(bull_cnt / max(1, bull_cnt + bear_cnt) * 100.0, 1),
-            "top_rfactor": all_tf[0]["r_factor"] if all_tf else 0.0,
-            "top_symbol": all_tf[0]["symbol"] if all_tf else "—",
+            "top_rfactor": max((float(x.get("r_factor", 0.0)) for x in all_tf), default=0.0),
+            "top_symbol": max(all_tf, key=lambda x: float(x.get("r_factor", 0.0)))["symbol"] if all_tf else "—",
             "avg_rfactor": round(sum(x["r_factor"] for x in all_tf) / len(all_tf), 2) if all_tf else 0.0,
             "leading_sector": sector_scope[0]["sector"] if sector_scope else "—",
+            "leading_sector_dir": ("BULLISH" if sector_scope[0]["r_factor"] >= 0 else "BEARISH") if sector_scope else "NEUTRAL",
+            "leading_sector_rf": sector_scope[0]["r_factor"] if sector_scope else 0.0,
         },
     }
     _RESULT_CACHE[cache_key] = res

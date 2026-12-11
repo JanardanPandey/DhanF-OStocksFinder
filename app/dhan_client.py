@@ -617,6 +617,16 @@ class DhanClient:
             try:
                 headers = self._headers()
                 async with httpx.AsyncClient(timeout=6.0) as client:
+                    if not expiry:
+                        exp_resp = await client.post(
+                            "https://api.dhan.co/v2/optionchain/expirylist",
+                            json={"UnderlyingScrip": int(sec_id), "UnderlyingSeg": "NSE_EQ"},
+                            headers=headers,
+                        )
+                        if exp_resp.status_code == 200:
+                            exp_list = exp_resp.json().get("data") or []
+                            if exp_list:
+                                expiry = str(exp_list[0])
                     body: dict[str, Any] = {
                         "UnderlyingScrip": int(sec_id),
                         "UnderlyingSeg": "NSE_EQ",
@@ -626,14 +636,238 @@ class DhanClient:
                     resp = await client.post("https://api.dhan.co/v2/optionchain", json=body, headers=headers)
                     if resp.status_code == 200:
                         raw = resp.json().get("data", {})
-                        if raw:
-                            # Parse live Dhan option chain response
-                            return self._parse_dhan_option_chain(sym_u, ltp, vwap, move_pct, lot_size, raw)
+                        if raw and raw.get("oc"):
+                            return self._parse_dhan_option_chain(
+                                sym_u, ltp, vwap, move_pct, direction, lot_size, expiry or "", raw
+                            )
             except Exception:
                 pass
 
         # High-Fidelity Simulation / Offline Model based on Real Cash Structure
         return self._generate_simulated_option_chain(sym_u, ltp, vwap, move_pct, direction, lot_size)
+
+    @staticmethod
+    def _calc_spread_pct(bid: float, ask: float) -> float | None:
+        if bid <= 0 or ask <= 0 or ask < bid:
+            return None
+        mid = (bid + ask) / 2.0
+        if mid <= 0:
+            return None
+        return round((ask - bid) / mid * 100.0, 2)
+
+    def _parse_dhan_option_chain(
+        self,
+        symbol: str,
+        ltp: float,
+        vwap: float,
+        move_pct: float,
+        direction: str,
+        lot_size: int,
+        expiry: str,
+        raw: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Parse live Dhan /v2/optionchain response including OI, Bid-Ask spread, and depth quantities."""
+        spot = float(raw.get("last_price") or ltp)
+        oc_map = raw.get("oc") or {}
+
+        parsed_strikes: list[tuple[float, dict[str, Any]]] = []
+        for k_str, leg_data in oc_map.items():
+            try:
+                k_val = float(k_str)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(leg_data, dict):
+                parsed_strikes.append((k_val, leg_data))
+        parsed_strikes.sort(key=lambda x: x[0])
+
+        if not parsed_strikes:
+            return self._generate_simulated_option_chain(symbol, ltp, vwap, move_pct, direction, lot_size)
+
+        # Locate ATM index and slice -7..+7 window
+        atm_idx = min(range(len(parsed_strikes)), key=lambda idx: abs(parsed_strikes[idx][0] - spot))
+        atm_k = parsed_strikes[atm_idx][0]
+        atm_disp = int(atm_k) if atm_k.is_integer() else round(atm_k, 2)
+        lo_idx = max(0, atm_idx - 7)
+        hi_idx = min(len(parsed_strikes), atm_idx + 8)
+        window = parsed_strikes[lo_idx:hi_idx]
+
+        strikes_list: list[dict[str, Any]] = []
+        max_ce_oi = 0
+        max_ce_strike: int | float = atm_disp
+        max_pe_oi = 0
+        max_pe_strike: int | float = atm_disp
+        total_ce_oi = 0
+        total_pe_oi = 0
+        call_unwinding_strikes: list[int | float] = []
+        put_unwinding_strikes: list[int | float] = []
+
+        atm_ce_oi = 0
+        atm_pe_oi = 0
+        atm_ce_spread_pct: float | None = None
+        atm_pe_spread_pct: float | None = None
+        atm_ce_bid_qty = 0
+        atm_ce_ask_qty = 0
+        atm_pe_bid_qty = 0
+        atm_pe_ask_qty = 0
+
+        for k_val, leg_data in window:
+            strike_disp: int | float = int(k_val) if k_val.is_integer() else round(k_val, 2)
+            dist_pct = round((k_val - spot) / max(0.01, spot) * 100.0, 2)
+
+            ce = leg_data.get("ce") or {}
+            pe = leg_data.get("pe") or {}
+
+            ce_oi = int(float(ce.get("oi") or 0))
+            ce_prev_oi = float(ce.get("previous_oi") or ce_oi)
+            ce_chg_oi = int(round(ce_oi - ce_prev_oi))
+            ce_ltp = float(ce.get("last_price") or 0.0)
+            ce_bid = float(ce.get("top_bid_price") or 0.0)
+            ce_ask = float(ce.get("top_ask_price") or 0.0)
+            ce_bid_qty = int(float(ce.get("top_bid_quantity") or 0))
+            ce_ask_qty = int(float(ce.get("top_ask_quantity") or 0))
+            ce_spread_pct = self._calc_spread_pct(ce_bid, ce_ask)
+
+            pe_oi = int(float(pe.get("oi") or 0))
+            pe_prev_oi = float(pe.get("previous_oi") or pe_oi)
+            pe_chg_oi = int(round(pe_oi - pe_prev_oi))
+            pe_ltp = float(pe.get("last_price") or 0.0)
+            pe_bid = float(pe.get("top_bid_price") or 0.0)
+            pe_ask = float(pe.get("top_ask_price") or 0.0)
+            pe_bid_qty = int(float(pe.get("top_bid_quantity") or 0))
+            pe_ask_qty = int(float(pe.get("top_ask_quantity") or 0))
+            pe_spread_pct = self._calc_spread_pct(pe_bid, pe_ask)
+
+            total_ce_oi += ce_oi
+            total_pe_oi += pe_oi
+
+            if ce_oi > max_ce_oi:
+                max_ce_oi = ce_oi
+                max_ce_strike = strike_disp
+            if pe_oi > max_pe_oi:
+                max_pe_oi = pe_oi
+                max_pe_strike = strike_disp
+
+            if ce_chg_oi < 0 and 0.0 <= dist_pct <= 3.0:
+                call_unwinding_strikes.append(strike_disp)
+            if pe_chg_oi < 0 and -3.0 <= dist_pct <= 0.0:
+                put_unwinding_strikes.append(strike_disp)
+
+            if k_val == atm_k:
+                atm_ce_oi = ce_oi
+                atm_pe_oi = pe_oi
+                atm_ce_spread_pct = ce_spread_pct
+                atm_pe_spread_pct = pe_spread_pct
+                atm_ce_bid_qty = ce_bid_qty
+                atm_ce_ask_qty = ce_ask_qty
+                atm_pe_bid_qty = pe_bid_qty
+                atm_pe_ask_qty = pe_ask_qty
+
+            strikes_list.append(
+                {
+                    "strike": strike_disp,
+                    "distance_pct": dist_pct,
+                    "ce_ltp": ce_ltp,
+                    "ce_oi": ce_oi,
+                    "ce_chg_oi": ce_chg_oi,
+                    "ce_unwinding": ce_chg_oi < 0,
+                    "ce_bid": ce_bid,
+                    "ce_ask": ce_ask,
+                    "ce_bid_qty": ce_bid_qty,
+                    "ce_ask_qty": ce_ask_qty,
+                    "ce_spread_pct": ce_spread_pct,
+                    "pe_ltp": pe_ltp,
+                    "pe_oi": pe_oi,
+                    "pe_chg_oi": pe_chg_oi,
+                    "pe_unwinding": pe_chg_oi < 0,
+                    "pe_bid": pe_bid,
+                    "pe_ask": pe_ask,
+                    "pe_bid_qty": pe_bid_qty,
+                    "pe_ask_qty": pe_ask_qty,
+                    "pe_spread_pct": pe_spread_pct,
+                }
+            )
+
+        from app.playbook_engine import recommend_option_strike
+
+        opt_rec = recommend_option_strike(symbol, spot, direction, lot_size)
+        squeeze_active = len(call_unwinding_strikes) > 0 if direction == "LONG" else len(put_unwinding_strikes) > 0
+        if direction == "LONG":
+            summary = (
+                f"Call Writers Panicking at {', '.join(str(s) for s in call_unwinding_strikes)} CE (Short Squeeze Active)"
+                if squeeze_active
+                else f"Resistance at Max Call OI {max_ce_strike} CE"
+            )
+        else:
+            summary = (
+                f"Put Writers Panicking at {', '.join(str(s) for s in put_unwinding_strikes)} PE (Long Liquidation Active)"
+                if squeeze_active
+                else f"Support at Max Put OI {max_pe_strike} PE"
+            )
+
+        pcr = round(total_pe_oi / max(1, total_ce_oi), 2)
+        trade_date = datetime.now(IST).date().isoformat()
+        try:
+            db.save_option_chain_snapshot(
+                {
+                    "symbol": symbol,
+                    "trade_date": trade_date,
+                    "spot_price": spot,
+                    "max_call_oi_strike": max_ce_strike,
+                    "max_call_oi": max_ce_oi,
+                    "max_put_oi_strike": max_pe_strike,
+                    "max_put_oi": max_pe_oi,
+                    "pcr": pcr,
+                    "payload": {
+                        "source": "DHAN_LIVE",
+                        "expiry": expiry,
+                        "atm_strike": atm_disp,
+                        "atm_ce_oi": atm_ce_oi,
+                        "atm_pe_oi": atm_pe_oi,
+                        "atm_ce_spread_pct": atm_ce_spread_pct,
+                        "atm_pe_spread_pct": atm_pe_spread_pct,
+                        "atm_ce_bid_qty": atm_ce_bid_qty,
+                        "atm_ce_ask_qty": atm_ce_ask_qty,
+                        "atm_pe_bid_qty": atm_pe_bid_qty,
+                        "atm_pe_ask_qty": atm_pe_ask_qty,
+                    },
+                }
+            )
+        except Exception:
+            pass
+
+        return {
+            "symbol": symbol,
+            "source": "DHAN_LIVE",
+            "underlying_ltp": spot,
+            "vwap": vwap,
+            "move_pct": move_pct,
+            "direction": direction,
+            "lot_size": lot_size,
+            "expiry": expiry,
+            "atm_strike": atm_disp,
+            "atm_ce_oi": atm_ce_oi,
+            "atm_pe_oi": atm_pe_oi,
+            "atm_ce_spread_pct": atm_ce_spread_pct,
+            "atm_pe_spread_pct": atm_pe_spread_pct,
+            "atm_ce_bid_qty": atm_ce_bid_qty,
+            "atm_ce_ask_qty": atm_ce_ask_qty,
+            "atm_pe_bid_qty": atm_pe_bid_qty,
+            "atm_pe_ask_qty": atm_pe_ask_qty,
+            "pcr": pcr,
+            "max_call_oi_strike": max_ce_strike,
+            "max_put_oi_strike": max_pe_strike,
+            "recommended_strike": opt_rec["strike"],
+            "recommended_option": opt_rec["option_name"],
+            "recommended_premium": opt_rec["est_premium"],
+            "recommended_capital": opt_rec["est_capital_inr"],
+            "recommended_sl": opt_rec["sl_premium"],
+            "recommended_tp1": opt_rec["tp1_premium"],
+            "squeeze_active": squeeze_active,
+            "call_unwinding_strikes": call_unwinding_strikes,
+            "put_unwinding_strikes": put_unwinding_strikes,
+            "unwinding_summary": summary,
+            "strikes": strikes_list,
+        }
 
     def _generate_simulated_option_chain(
         self,

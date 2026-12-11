@@ -890,6 +890,7 @@ def score_setup_confluence(
             "confluence_score": score,
             "confidence_grade": "B",
             "verdict": "MODERATE_WAIT",
+            "ml_prob": 0.0,
             "key_drivers": drivers,
             "raw_features": feats,
         }
@@ -899,6 +900,7 @@ def score_setup_confluence(
 
     X_in = pd.DataFrame([[feats.get(fn, 0.0) for fn in feat_names]], columns=feat_names)
     prob = float(model.predict_proba(X_in)[0, 1])
+    ml_prob = round(prob * 100.0, 1)
     score = int(round(prob * 100))
 
     # Apply Futures Open Interest Institutional Adjustment
@@ -1396,6 +1398,7 @@ def score_setup_confluence(
 
     return {
         "confluence_score": score,
+        "ml_prob": ml_prob,
         "confidence_grade": grade,
         "verdict": verdict,
         "key_drivers": drivers,
@@ -1424,6 +1427,37 @@ def score_setup_confluence(
         "base_hold": base_hold,
         "is_best_of_day": is_best_of_day,
     }
+
+
+def _is_option_buyer_sniper(ml_prob: float, stack: list[str]) -> bool:
+    """Option-Buyer Sniper (20-day PF 4.37): Pure ML >= 65% + 2x/3x Stacked, or Lowest-Vol Pullback (ML >= 60%)."""
+    if not stack:
+        return False
+    non_rev = [x for x in stack if x not in ("Call Wall Defense", "Put Wall Defense")]
+    if not non_rev:
+        return False
+    if "Lowest-Vol Pullback" in stack and ml_prob >= 60.0:
+        return True
+    return ml_prob >= 65.0 and len(stack) >= 2
+
+
+def _has_htf_wall_ahead(levels: dict[str, Any], direction: str, entry_px: float, min_room_pct: float = 0.80) -> bool:
+    """Return True if an unbroken HTF S&R or Option OI Wall sits within (0.05%, min_room_pct) ahead of entry."""
+    if not levels or entry_px <= 0:
+        return False
+    if direction == "LONG":
+        keys = ("daily_bsl", "weekly_bsl", "swing_bsl_20d", "major_bsl_px", "max_call_oi")
+        for k in keys:
+            lvl = float(levels.get(k) or 0.0)
+            if lvl > entry_px * 1.0005 and ((lvl - entry_px) / entry_px * 100.0) < min_room_pct:
+                return True
+    else:
+        keys = ("daily_ssl", "weekly_ssl", "swing_ssl_20d", "major_ssl_px", "max_put_oi")
+        for k in keys:
+            lvl = float(levels.get(k) or 0.0)
+            if 0 < lvl < entry_px * 0.9995 and ((entry_px - lvl) / entry_px * 100.0) < min_room_pct:
+                return True
+    return False
 
 
 def rank_early_morning_runners(setups: list[dict[str, Any]], top_n: int = 5) -> list[dict[str, Any]]:
@@ -1468,7 +1502,7 @@ _AI_SNIPER_LOCK = _threading.Lock()
 def scan_ai_sniper_setups(
     trade_date_str: str | None = None,
     min_score: int = 70,
-    min_ltp: float = 350.0,
+    min_ltp: float = 100.0,
 ) -> list[dict[str, Any]]:
     """
     Scan 5m candles for the given date using the 69-feature AI Confluence Model:
@@ -1488,12 +1522,14 @@ def scan_ai_sniper_setups(
     d_obj = datetime.date.fromisoformat(trade_date_str)
 
     cached = _AI_SNIPER_CACHE.get(trade_date_str)
-    if cached and (time.time() - cached[0]) < 75.0:
+    _ttl = 10.0 if (cached and len(cached[1]) == 0 and is_live_today) else 75.0
+    if cached and (time.time() - cached[0]) < _ttl:
         return cached[1]
 
     with _AI_SNIPER_LOCK:
         cached = _AI_SNIPER_CACHE.get(trade_date_str)
-        if cached and (time.time() - cached[0]) < 75.0:
+        _ttl = 10.0 if (cached and len(cached[1]) == 0 and is_live_today) else 75.0
+        if cached and (time.time() - cached[0]) < _ttl:
             return cached[1]
         return _scan_ai_sniper_setups_impl(trade_date_str, min_score, min_ltp)
 
@@ -1698,10 +1734,48 @@ def _scan_ai_sniper_setups_impl(
             "streak_snapshot": dict(streak_counts),
         }
 
+    def _eval_opt_liquidity_badge(oc_payload: dict[str, Any] | None, direction: str) -> tuple[bool, str]:
+        """Evaluate ATM option OI & Bid-Ask spread % from cached live Dhan option chain snapshot."""
+        if not oc_payload or oc_payload.get("source") != "DHAN_LIVE":
+            return True, ""
+        is_long = direction == "LONG"
+        oi = int(oc_payload.get("atm_ce_oi" if is_long else "atm_pe_oi") or 0)
+        spr = oc_payload.get("atm_ce_spread_pct" if is_long else "atm_pe_spread_pct")
+        if oi >= 100_000:
+            oi_str = f"{oi / 100_000:.1f}L"
+        elif oi >= 1_000:
+            oi_str = f"{oi // 1_000}k"
+        else:
+            oi_str = str(oi)
+
+        if oi < 50_000:
+            return False, f"⚠️ Thin OI ({oi_str})"
+        if spr is not None and float(spr) > 1.2:
+            return False, f"⚠️ Wide Spread ({float(spr):.1f}%)"
+        spr_part = f" | Spr {float(spr):.1f}%" if spr is not None else ""
+        return True, f"✅ Liquid (OI {oi_str}{spr_part})"
+
+
+    # Load cached live option chain liquidity & bid-ask spread snapshots for today (zero API latency)
+    oc_liq_map: dict[str, dict[str, Any]] = {}
+    try:
+        with db.connect() as conn_oc:
+            rows_oc = conn_oc.execute(
+                "SELECT symbol, payload_json FROM option_chain_snapshots WHERE trade_date = ?",
+                (trade_date_str,),
+            ).fetchall()
+        for r_oc in rows_oc:
+            try:
+                oc_liq_map[str(r_oc["symbol"]).upper()] = json.loads(r_oc["payload_json"] or "{}")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
     taken: dict[str, dict[str, Any]] = {}
     for sym in symbols:
         full_df = sym_dfs.get(sym)
-        if full_df is None or len(full_df) < 4:
+        if full_df is None or len(full_df) < 2:
             continue
         levels = get_htf_liquidity_levels(sym, d_obj)
         if not levels:
@@ -1735,8 +1809,35 @@ def _scan_ai_sniper_setups_impl(
         b0_lo = float(full_df.iloc[0]["low"])
         min_day_vol = float(full_df["volume"].iloc[:3].min()) if len(full_df) >= 3 else float("inf")
         pct_930 = ((float(full_df.iloc[2]["close"]) - pdc_p) / pdc_p * 100.0) if (len(full_df) >= 3 and pdc_p > 0) else 0.0
-        lvp_bias = "LONG" if (0.80 <= pct_930 < 5.0) else ("SHORT" if (-5.0 < pct_930 <= -0.80) else None)
+        o0_lvp = float(full_df.iloc[0]["open"])
+        pct_open_930 = ((float(full_df.iloc[2]["close"]) - o0_lvp) / o0_lvp * 100.0) if (len(full_df) >= 3 and o0_lvp > 0) else 0.0
+        max_l_930 = max(pct_930, pct_open_930)
+        min_s_930 = min(pct_930, pct_open_930)
+        d_ema20 = float(levels.get("daily_ema20") or 0.0)
+        d_trend = int(levels.get("daily_trend") or 0)
+        t1_pos = ((pdc_p - pdl_p) / max(0.01, pdh_p - pdl_p)) if (pdh_p > pdl_p and pdc_p > 0) else 0.5
+        lvp_daily_long_ok = (d_trend >= 0) and (d_ema20 <= 0 or pdc_p > d_ema20) and (t1_pos >= 0.40)
+        lvp_daily_short_ok = (d_trend <= 0) and (d_ema20 <= 0 or pdc_p < d_ema20) and (t1_pos <= 0.60)
+        lvp_bias = (
+            "LONG" if (lvp_daily_long_ok and 0.80 <= max_l_930 < 2.5 and abs(pct_open_930) < 2.5)
+            else ("SHORT" if (lvp_daily_short_ok and -2.5 < min_s_930 <= -0.80 and abs(pct_open_930) < 2.5) else None)
+        )
         pending_lvp = None  # (entry, sl, vwap_ok)
+        if lvp_bias and len(full_df) >= 3:
+            b2 = full_df.iloc[2]
+            c2_, o2_, h2_, l2_, v2_ = float(b2["close"]), float(b2["open"]), float(b2["high"]), float(b2["low"]), float(b2["volume"])
+            df3 = full_df.iloc[:3]
+            cv3 = df3["volume"].cumsum()
+            cvp3 = (df3["volume"] * (df3["high"] + df3["low"] + df3["close"]) / 3.0).cumsum()
+            cw2_ = float((cvp3 / cv3.replace(0, 1.0)).iloc[2])
+            is_opp2 = (c2_ < o2_) if lvp_bias == "LONG" else (c2_ > o2_)
+            qr2 = (h2_ - l2_) / max(0.01, c2_) * 100.0
+            if 0 < v2_ <= min_day_vol and is_opp2 and qr2 <= 1.0:
+                pending_lvp = (
+                    h2_ if lvp_bias == "LONG" else l2_,
+                    l2_ if lvp_bias == "LONG" else h2_,
+                    (c2_ >= cw2_ * 0.998) if lvp_bias == "LONG" else (c2_ <= cw2_ * 1.002),
+                )
         cand_setups_seen: dict[str, list[str]] = {}
 
         max_bar = min(16, len(full_df))
@@ -1747,7 +1848,7 @@ def _scan_ai_sniper_setups_impl(
             sub_df["vwap"] = (cvp / cv.replace(0, 1.0)).round(2)
             bar, prev = sub_df.iloc[t], sub_df.iloc[t - 1]
             c, o, h, l = float(bar["close"]), float(bar["open"]), float(bar["high"]), float(bar["low"])
-            if c < min_ltp:
+            if c < 100.0:
                 continue
 
             cw, pw = float(bar["vwap"]), float(prev["vwap"])
@@ -1756,48 +1857,44 @@ def _scan_ai_sniper_setups_impl(
             tf_t = bar_tf_ctx.get(t, {})
             sym_rf = float(tf_t.get("rf_map", {}).get(sym, 0.0))
 
-            # Bar-0 Invalidation Guard: if 3-bar morning drive fails & breaks Bar-0 opposite extreme, cancel LVP bias only
-            if lvp_bias == "LONG" and t >= 3 and l < b0_lo:
+            # Bar-0 & VWAP Trend-Reversion Guard: if 3-bar morning drive fails (breaks Bar-0 extreme OR closes across VWAP), cancel LVP bias
+            if lvp_bias == "LONG" and t >= 3 and (l < b0_lo or c < cw):
                 lvp_bias = None
                 pending_lvp = None
-            elif lvp_bias == "SHORT" and t >= 3 and h > b0_hi:
+            elif lvp_bias == "SHORT" and t >= 3 and (h > b0_hi or c > cw):
                 lvp_bias = None
                 pending_lvp = None
 
-            # Check Lowest-Vol Pullback (09:30 - 10:30 IST, t = 3..15)
+            # Check Lowest-Vol Pullback (09:30 - 09:45 IST, t = 3..6)
             lvp_hit: tuple[str, str, float, float] | None = None
-            if lvp_bias and t >= 3:
+            if lvp_bias and 3 <= t <= 6:
                 if pending_lvp is not None:
                     pe, psl, p_vwap_ok = pending_lvp
                     risk_p = abs(pe - psl) / pe * 100.0 if pe > 0 else 0.0
-                    trig_lvp = (h >= pe and l > psl) if lvp_bias == "LONG" else (l <= pe and h < psl)
-                    if trig_lvp and p_vwap_ok and (0.12 <= risk_p <= 1.20):
+                    lvp_ext_open = abs(pe - o0_lvp) / o0_lvp * 100.0 if o0_lvp > 0 else 0.0
+                    lvp_ext_pdc = abs(pe - pdc_p) / pdc_p * 100.0 if pdc_p > 0 else 0.0
+                    trig_lvp = ((c > pe and l > psl and c > cw and c > o) if lvp_bias == "LONG" else (c < pe and h < psl and c < cw and c < o))
+                    if trig_lvp and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and lvp_ext_pdc < 3.0:
                         oi_block = (
                             (max_ce > 0 and pe < max_ce and (max_ce - pe) / pe < 0.004)
                             if lvp_bias == "LONG"
                             else (max_pe > 0 and pe > max_pe and (pe - max_pe) / pe < 0.004)
                         )
-                        sec = _SECTOR_MAP.get(sym, "OTHERS")
-                        sec_ok = (
-                            (sec in (tf_t.get("top2_bullish_sectors") or []))
-                            if lvp_bias == "LONG"
-                            else (sec in (tf_t.get("top2_bearish_sectors") or []))
-                        ) or (sym_rf >= 1.5)
-                        if not oi_block and sec_ok:
-                            lvp_hit = (lvp_bias, "Lowest-Vol Pullback", round(pe, 2), round(psl, 2))
+                        if not oi_block:
+                            lvp_hit = (lvp_bias, "Lowest-Vol Pullback", round(c, 2), round(psl, 2))
                         pending_lvp = None
                 bar_v = float(bar["volume"])
                 if 0 < bar_v < min_day_vol:
                     min_day_vol = bar_v
                     is_opp = (c < o) if lvp_bias == "LONG" else (c > o)
-                    if is_opp:
+                    if is_opp and ((h - l) / max(0.01, c) * 100.0 <= 0.70):
                         ent_lvp = h if lvp_bias == "LONG" else l
                         sl_lvp = l if lvp_bias == "LONG" else h
                         vw_ok_lvp = (c > cw) if lvp_bias == "LONG" else (c < cw)
                         pending_lvp = (ent_lvp, sl_lvp, vw_ok_lvp)
 
-            # Standard pivot/OI/staircase setups remain strictly <= 10:15 IST (t <= 12)
-            if t > 12 and lvp_hit is None:
+            # Standard pivot/OI/staircase setups remain strictly <= 10:15 IST (t <= 12) and c >= min_ltp
+            if (t > 12 or c < min_ltp) and lvp_hit is None:
                 continue
             ov_l = (c - float(sub_df["low"].min())) > max(1.5 * atr14, c * 0.035)
             ov_s = (float(sub_df["high"].max()) - c) > max(1.5 * atr14, c * 0.035)
@@ -1826,8 +1923,8 @@ def _scan_ai_sniper_setups_impl(
             pivot_lp_s = bool(std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
             cluster_bo_l = bool(std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
             cluster_bo_s = bool(std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            p_to_r2 = bool(std_p > 0 and p_from_below and pw <= std_r2 < cw and c >= std_r2 and c > o and not ov_l)
-            p_to_s2 = bool(std_p > 0 and p_from_above and pw >= std_s2 > cw and c <= std_s2 and c < o and not ov_s)
+            p_to_r2 = bool(std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_l)
+            p_to_s2 = bool(std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_s)
             hold_r4 = bool(is_r4_conf and cam_r4 > 0 and cw > cam_r4 and c >= cam_r4 and c > o and not ov_l and hold_vol_ok and up_wick < 0.38 and not dead_cat_l and not capped_ce)
             hold_s4 = bool(is_s4_conf and cam_s4 > 0 and cw < cam_s4 and c <= cam_s4 and c < o and not ov_s and hold_vol_ok and dn_wick < 0.38 and not dead_cat_s and not capped_pe)
             ce_def = bool(max_ce > 0 and abs(h - max_ce) / max_ce <= 0.006 and (c < o or (h - max(o, c)) / rng >= 0.40) and c <= cw * 1.001)
@@ -1854,8 +1951,13 @@ def _scan_ai_sniper_setups_impl(
             stair_l = bool(t >= 2 and stair_val >= 0.85 and sym_rf >= 2.0 and base_hold_l and c > cw and c > o and not ov_l)
             stair_s = bool(t >= 2 and stair_val >= 0.85 and sym_rf >= 2.0 and base_hold_s and c < cw and c < o and not ov_s)
 
+            bar_rng_pct = (h - l) / max(0.01, o) * 100.0
+            move_open_pct = abs(c - o0) / max(0.01, o0) * 100.0
+            move_pdc_pct = (abs(c - pdc_p) / max(0.01, pdc_p) * 100.0) if pdc_p > 0 else 0.0
+            chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or move_pdc_pct >= 3.0)
+
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or hold_r4 or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or hold_r4 or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
                     "Camarilla R4 Cross" if fresh_r4
                     else ("Pivot Launchpad" if pivot_lp_l
@@ -1868,7 +1970,7 @@ def _scan_ai_sniper_setups_impl(
                     else ("Contraction Breakout" if (contr_bo_l and base_hold_l) else "Camarilla R4 Hold"))))))))
                 )
                 cands.append(("LONG", tt, None, None))
-            if t <= 12 and (fresh_s4 or pivot_lp_s or cluster_bo_s or p_to_s2 or pe_sqz or ce_def or od_s or hold_s4 or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_s4 or pivot_lp_s or cluster_bo_s or p_to_s2 or pe_sqz or ce_def or od_s or hold_s4 or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
                 tt = (
                     "Camarilla S4 Cross" if fresh_s4
                     else ("Pivot Launchpad" if pivot_lp_s
@@ -1913,16 +2015,23 @@ def _scan_ai_sniper_setups_impl(
                         ex["setup_count"] = len(stack)
                         ex["setup_stack"] = list(stack)
                         ex["setup_name"] = f"{stack[0]} (+{len(stack)-1}x)"
+                        ex["is_lvp"] = ("Lowest-Vol Pullback" in stack)
+                        ex["is_option_buyer_sniper"] = _is_option_buyer_sniper(float(ex.get("ml_prob", 0.0)), stack)
                         drvs = [d for d in (ex.get("ai_drivers") or []) if not str(d).startswith("🔥 ") or "Multi-Setup Confluence" not in str(d)]
                         drvs.insert(0, f"🔥 {len(stack)}x Multi-Setup Confluence ({', '.join(stack)}) (+{stack_bonus})")
                         ex["ai_drivers"] = drvs
                     continue
 
+                ent_px = ov_entry if ov_entry is not None else c
+                wall_px = (h if direction == "LONG" else l) if tt == "Lowest-Vol Pullback" else ent_px
+                room_req = 0.50 if tt == "Lowest-Vol Pullback" else 0.80
+                if _has_htf_wall_ahead(levels, direction, wall_px, min_room_pct=room_req):
+                    continue
                 ai_res = score_setup_confluence(sub_df, t, levels, direction, mb)
                 base_sc = int(ai_res["confluence_score"])
                 stack_bonus = (12 if len(stack) >= 3 else (8 if len(stack) == 2 else 0))
                 sc = min(99, base_sc + stack_bonus)
-                if sc < min_score:
+                if sc < min_score and tt != "Lowest-Vol Pullback":
                     continue
                 drvs_list = list(ai_res["key_drivers"])
                 if len(stack) >= 2:
@@ -1931,7 +2040,6 @@ def _scan_ai_sniper_setups_impl(
 
                 bar_ts = int(bar["ts"])
                 t_str = datetime.datetime.fromtimestamp(bar_ts, tz=tz_ist).strftime("%H:%M IST")
-                ent_px = ov_entry if ov_entry is not None else c
                 if ov_sl is not None:
                     sl_px = ov_sl
                 else:
@@ -1947,6 +2055,7 @@ def _scan_ai_sniper_setups_impl(
                 out_lbl, out_bdg = _eval_ai_forward_outcome(full_df, bar_ts, direction, ent_px, sl_px)
 
                 disp_time, disp_ts = t_str, bar_ts
+                seen_time_str = ""
                 if is_live_today:
                     fs_key = (sym, direction)
                     if fs_key in first_seen_map:
@@ -1964,8 +2073,10 @@ def _scan_ai_sniper_setups_impl(
                                 conn_fs.commit()
                         except Exception:
                             pass
-                    disp_ts = fs_ts
-                    disp_time = fs_str if abs(fs_ts - bar_ts) <= 360 else f"{fs_str} (Bar {t_str.replace(' IST', '')})"
+                    if abs(fs_ts - bar_ts) > 360:
+                        seen_time_str = fs_str
+
+                opt_liq_ok, opt_liq_badge = _eval_opt_liquidity_badge(oc_liq_map.get(sym), direction)
 
                 taken[key] = {
                     "symbol": sym,
@@ -1974,6 +2085,7 @@ def _scan_ai_sniper_setups_impl(
                     "setup_count": len(stack),
                     "setup_stack": list(stack),
                     "trigger_time": disp_time,
+                    "seen_time": seen_time_str,
                     "epoch_ts": disp_ts,
                     "entry_price": round(ent_px, 2),
                     "level_price": round(ent_px, 2),
@@ -1983,8 +2095,11 @@ def _scan_ai_sniper_setups_impl(
                     "reward_pts": reward_pts,
                     "rr_ratio": rr_str,
                     "ai_score": sc,
+                    "ml_prob": float(ai_res.get("ml_prob", 0.0)),
                     "_base_score": base_sc,
                     "ai_grade": grade_eff,
+                    "is_lvp": ("Lowest-Vol Pullback" in stack),
+                    "is_option_buyer_sniper": _is_option_buyer_sniper(float(ai_res.get("ml_prob", 0.0)), stack),
                     "ai_verdict": ai_res["verdict"],
                     "ai_drivers": drvs_list,
                     "t1_location_state": ai_res.get("t1_location_state", ""),
@@ -1992,6 +2107,8 @@ def _scan_ai_sniper_setups_impl(
                     "air_pocket_headroom_pct": ai_res.get("air_pocket_headroom_pct", 0.0),
                     "m5_archetype": ai_res.get("m5_archetype", ""),
                     "oi_badge": ai_res.get("oi_badge", ""),
+                    "opt_liquidity_ok": opt_liq_ok,
+                    "opt_liquidity_badge": opt_liq_badge,
                     "candle_pattern": identify_candle_pattern(bar, prev),
                     "outcome_label": out_lbl,
                     "outcome_badge": out_bdg,
@@ -2024,6 +2141,10 @@ def _scan_ai_sniper_setups_impl(
             ol, ob = _eval_ai_forward_outcome(sym_dfs.get(p_sym), p_bar_ts, p_dir, float(item_copy.get("entry_price", 0)), float(item_copy.get("stop_loss", 0)))
             item_copy["outcome_label"] = ol
             item_copy["outcome_badge"] = ob
+            p_liq_ok, p_liq_bdg = _eval_opt_liquidity_badge(oc_liq_map.get(p_sym), p_dir)
+            if p_liq_bdg:
+                item_copy["opt_liquidity_ok"] = p_liq_ok
+                item_copy["opt_liquidity_badge"] = p_liq_bdg
             taken[p_key] = item_copy
 
     res = sorted(taken.values(), key=lambda x: (-int(x.get("is_best_of_day", False)), -x["ai_score"], -x["epoch_ts"]))

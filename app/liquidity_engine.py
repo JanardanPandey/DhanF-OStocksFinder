@@ -172,6 +172,38 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
     if len(hist) < 3:
         return None
 
+    # Fill any missing recent 1D sessions from 5m candles so PDH/PDL/Pivots never go stale
+    try:
+        last_1d_date = hist.iloc[-1]["date"]
+        tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        after_ts = int(datetime.datetime(last_1d_date.year, last_1d_date.month, last_1d_date.day, 23, 59, 59, tzinfo=tz_ist).timestamp())
+        before_ts = int(datetime.datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=tz_ist).timestamp())
+        if before_ts > after_ts:
+            with db.connect() as conn_5m:
+                m5_rows = conn_5m.execute(
+                    "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol = ? AND timeframe = '5m' AND ts > ? AND ts < ? ORDER BY ts ASC",
+                    (sym_u, after_ts, before_ts),
+                ).fetchall()
+            if m5_rows:
+                df_m5 = pd.DataFrame(m5_rows, columns=["ts", "open", "high", "low", "close", "volume"])
+                df_m5["date"] = pd.to_datetime(df_m5["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+                synth_rows = []
+                for d_val, grp in df_m5.groupby("date", sort=True):
+                    if d_val > last_1d_date and d_val < target_date and len(grp) >= 5:
+                        synth_rows.append({
+                            "ts": int(grp["ts"].iloc[0]),
+                            "open": float(grp["open"].iloc[0]),
+                            "high": float(grp["high"].max()),
+                            "low": float(grp["low"].min()),
+                            "close": float(grp["close"].iloc[-1]),
+                            "volume": float(grp["volume"].sum()),
+                            "date": d_val,
+                        })
+                if synth_rows:
+                    hist = pd.concat([hist, pd.DataFrame(synth_rows)], ignore_index=True)
+    except Exception:
+        pass
+
     # Layer 1: Fresh Daily BSL / SSL = T-1 (most recent completed day)
     pdh = float(hist.iloc[-1]["high"])
     pdl = float(hist.iloc[-1]["low"])
