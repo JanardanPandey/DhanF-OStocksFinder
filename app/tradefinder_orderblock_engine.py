@@ -381,8 +381,12 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
             continue
         o0 = float(g.iloc[0]["open"])
         c_last = float(g.iloc[-1]["close"])
-        if o0 <= 0 or c_last < 350.0:
+        if o0 <= 0 or c_last < 100.0:
             continue
+        lv_htf = get_htf_liquidity_levels(sym, active_d_obj) or {}
+        d_ema20 = float(lv_htf.get("daily_ema20") or 0.0)
+        ob_long_trend_ok = (d_ema20 <= 0) or (o0 > d_ema20)
+        ob_short_trend_ok = (d_ema20 <= 0) or (o0 < d_ema20)
         if c_last > o0:
             bull_cnt += 1
         elif c_last < o0:
@@ -610,10 +614,13 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
     - Entry at First Retest (Z) aligned with VWAP, 5m Close Invalidation (S1/R1), R:R >= 1.5
     Returns Top N (default 10).
     """
+    from app.liquidity_engine import get_htf_liquidity_levels
+
     day_df, base_map, active_date, avail_dates, max_ts = _load_day_and_50d_baselines(trade_date)
     today_str = datetime.datetime.now(_ist_tz()).strftime("%Y-%m-%d")
     if day_df.empty or not active_date:
         return {"trade_date": active_date, "today_date": today_str, "available_dates": avail_dates, "setups": [], "summary": {}}
+    active_d_obj = datetime.date.fromisoformat(active_date)
 
     cache_key = ("ob_v4", active_date, top_n, max_ts)
     if cache_key in _RESULT_CACHE:
@@ -633,8 +640,12 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
             continue
         o0 = float(g.iloc[0]["open"])
         c_last = float(g.iloc[-1]["close"])
-        if o0 <= 0 or c_last < 350.0:
+        if o0 <= 0 or c_last < 100.0:
             continue
+        lv_htf = get_htf_liquidity_levels(sym, active_d_obj) or {}
+        d_ema20 = float(lv_htf.get("daily_ema20") or 0.0)
+        ob_long_trend_ok = (d_ema20 <= 0) or (o0 > d_ema20)
+        ob_short_trend_ok = (d_ema20 <= 0) or (o0 < d_ema20)
         if c_last > o0:
             bull_cnt += 1
         elif c_last < o0:
@@ -697,7 +708,7 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
             # Bullish OB: last red candle before body-close BOS + FVG/displacement
             fvg_bull = float(b_i["low"]) > float(g.iloc[i - 2]["high"])
             disp_bull = (c_i - o_i) >= 1.3 * avg_body
-            if c_i > prev_hi and c_i > vwap_i and (fvg_bull or disp_bull):
+            if ob_long_trend_ok and c_i > prev_hi and c_i > vwap_i and (fvg_bull or disp_bull):
                 ob_idx = None
                 for k in range(i - 1, max(-1, i - 5), -1):
                     if float(g.iloc[k]["close"]) < float(g.iloc[k]["open"]):
@@ -712,12 +723,13 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
                         if rc < ob_lo:
                             break  # Mitigated / invalidated
                         if rl <= ob_hi * 1.001 and rc >= ob_lo and rc > rvwap and rc > float(rb["open"]) and _ob_flow_ok(r, "LONG", rc):
-                            risk = max(rc * 0.003, rc - ob_lo)
+                            sl_px = round(min(ob_lo * 0.9965, rc * 0.9965), 2)
+                            risk = max(rc * 0.0035, rc - sl_px)
                             tp1 = round(rc + risk * 1.5, 2)
                             tp2 = round(max(rc * 1.018, rc + risk * 2.2), 2)
                             rr_val = round((tp2 - rc) / max(0.1, risk), 1)
                             if rr_val >= 1.5:
-                                out_lbl, out_bdg, _ = _eval_intraday_outcome(g, r, "LONG", rc, ob_lo, tp2, close_invalidation=True, be_pct=1.1)
+                                out_lbl, out_bdg, _ = _eval_intraday_outcome(g, r, "LONG", rc, sl_px, tp2, close_invalidation=True, be_pct=1.1)
                                 found = {
                                     "symbol": sym,
                                     "direction": "LONG",
@@ -725,7 +737,7 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
                                     "ob_low": ob_lo,
                                     "ob_high": ob_hi,
                                     "z_entry": round(rc, 2),
-                                    "sl_invalidation": ob_lo,
+                                    "sl_invalidation": sl_px,
                                     "tp1": tp1,
                                     "tp2": tp2,
                                     "rr_ratio": f"1:{rr_val}",
@@ -741,7 +753,7 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
             # Bearish OB: last green candle before body-close BOS + FVG/displacement
             fvg_bear = float(b_i["high"]) < float(g.iloc[i - 2]["low"])
             disp_bear = (o_i - c_i) >= 1.3 * avg_body
-            if found is None and c_i < prev_lo and c_i < vwap_i and (fvg_bear or disp_bear):
+            if found is None and ob_short_trend_ok and c_i < prev_lo and c_i < vwap_i and (fvg_bear or disp_bear):
                 ob_idx = None
                 for k in range(i - 1, max(-1, i - 5), -1):
                     if float(g.iloc[k]["close"]) > float(g.iloc[k]["open"]):
@@ -756,12 +768,13 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
                         if rc > ob_hi:
                             break  # Mitigated / invalidated
                         if rh >= ob_lo * 0.999 and rc <= ob_hi and rc < rvwap and rc < float(rb["open"]) and _ob_flow_ok(r, "SHORT", rc):
-                            risk = max(rc * 0.003, ob_hi - rc)
+                            sl_px = round(max(ob_hi * 1.0035, rc * 1.0035), 2)
+                            risk = max(rc * 0.0035, sl_px - rc)
                             tp1 = round(rc - risk * 1.5, 2)
                             tp2 = round(min(rc * 0.982, rc - risk * 2.2), 2)
                             rr_val = round((rc - tp2) / max(0.1, risk), 1)
                             if rr_val >= 1.5:
-                                out_lbl, out_bdg, _ = _eval_intraday_outcome(g, r, "SHORT", rc, ob_hi, tp2, close_invalidation=True, be_pct=1.1)
+                                out_lbl, out_bdg, _ = _eval_intraday_outcome(g, r, "SHORT", rc, sl_px, tp2, close_invalidation=True, be_pct=1.1)
                                 found = {
                                     "symbol": sym,
                                     "direction": "SHORT",
@@ -769,7 +782,7 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
                                     "ob_low": ob_lo,
                                     "ob_high": ob_hi,
                                     "z_entry": round(rc, 2),
-                                    "sl_invalidation": ob_hi,
+                                    "sl_invalidation": sl_px,
                                     "tp1": tp1,
                                     "tp2": tp2,
                                     "rr_ratio": f"1:{rr_val}",
