@@ -329,6 +329,19 @@ class DhanClient:
                 db.save_candles(symbol, timeframe, df.to_dict("records"))
                 return df.tail(lookback_bars).reset_index(drop=True), "live"
 
+        # AngelOne SmartAPI TOTP Auto-Login Fallback when Dhan is disconnected/unavailable
+        try:
+            from Angleone.client import angel_client
+
+            days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
+            ao_df = await asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back)
+            if ao_df is not None and not ao_df.empty:
+                ao_df["oi"] = 0.0
+                db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
+                return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
+        except Exception:
+            pass
+
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30
         if use_cache:
@@ -533,6 +546,32 @@ class DhanClient:
                 except Exception:
                     pass
 
+        # AngelOne SmartAPI TOTP Auto-Login Fallback for Batch Quotes
+        try:
+            from Angleone.client import angel_client
+
+            ao_quotes = await asyncio.to_thread(angel_client.get_batch_quotes, symbols, "FULL")
+            if ao_quotes:
+                today_str = datetime.now(IST).date().isoformat()
+                out_ao: dict[str, dict[str, Any]] = {}
+                for sym_u, q in ao_quotes.items():
+                    ltp = float(q.get("ltp") or 0.0)
+                    avg_p = float(q.get("avg_price") or ltp)
+                    out_ao[sym_u] = {
+                        "last_price": ltp,
+                        "average_price": avg_p,
+                        "open": float(q.get("open") or ltp),
+                        "high": float(q.get("high") or ltp),
+                        "low": float(q.get("low") or ltp),
+                        "prev_close": float(q.get("close") or ltp),
+                        "volume": float(q.get("volume") or 0.0),
+                        "trade_date": today_str,
+                    }
+                if out_ao:
+                    return out_ao, "live_angel"
+        except Exception:
+            pass
+
         # Cached 5m + 1D fallback to compute exact session VWAP & prev_close
         out_cached: dict[str, dict[str, Any]] = {}
         used_cached = False
@@ -642,6 +681,98 @@ class DhanClient:
                             )
             except Exception:
                 pass
+
+        # AngelOne SmartAPI TOTP Fallback for ATM Option OI & Bid-Ask Spread
+        try:
+            from Angleone.client import angel_client
+            from app.playbook_engine import recommend_option_strike
+
+            ao_oc = await asyncio.to_thread(angel_client.get_option_chain_metrics, sym_u, ltp)
+            if ao_oc.get("ok"):
+                atm_ce = ao_oc.get("atm_ce") or {}
+                atm_pe = ao_oc.get("atm_pe") or {}
+                atm_k = ao_oc.get("atm_strike") or round(ltp)
+                spot = float(ao_oc.get("spot_ltp") or ltp)
+                ao_exp = str(ao_oc.get("expiry") or "")
+                opt_rec = recommend_option_strike(sym_u, spot, direction, lot_size)
+                ce_oi = int(atm_ce.get("oi") or 0)
+                pe_oi = int(atm_pe.get("oi") or 0)
+                pcr = round(pe_oi / max(1, ce_oi), 2)
+                trade_date = datetime.now(IST).date().isoformat()
+                try:
+                    db.save_option_chain_snapshot(
+                        {
+                            "symbol": sym_u,
+                            "trade_date": trade_date,
+                            "spot_price": spot,
+                            "max_call_oi_strike": atm_k,
+                            "max_call_oi": ce_oi,
+                            "max_put_oi_strike": atm_k,
+                            "max_put_oi": pe_oi,
+                            "pcr": pcr,
+                            "payload": {
+                                "source": "ANGEL_LIVE",
+                                "expiry": ao_exp,
+                                "atm_strike": atm_k,
+                                "atm_ce_oi": ce_oi,
+                                "atm_pe_oi": pe_oi,
+                                "atm_ce_spread_pct": atm_ce.get("spread_pct"),
+                                "atm_pe_spread_pct": atm_pe.get("spread_pct"),
+                            },
+                        }
+                    )
+                except Exception:
+                    pass
+                return {
+                    "symbol": sym_u,
+                    "source": "ANGEL_LIVE",
+                    "underlying_ltp": spot,
+                    "vwap": vwap,
+                    "move_pct": move_pct,
+                    "direction": direction,
+                    "lot_size": lot_size,
+                    "expiry": ao_exp,
+                    "atm_strike": atm_k,
+                    "atm_ce_oi": ce_oi,
+                    "atm_pe_oi": pe_oi,
+                    "atm_ce_spread_pct": atm_ce.get("spread_pct"),
+                    "atm_pe_spread_pct": atm_pe.get("spread_pct"),
+                    "pcr": pcr,
+                    "max_call_oi_strike": atm_k,
+                    "max_put_oi_strike": atm_k,
+                    "recommended_strike": opt_rec["strike"],
+                    "recommended_option": opt_rec["option_name"],
+                    "recommended_premium": opt_rec["est_premium"],
+                    "recommended_capital": opt_rec["est_capital_inr"],
+                    "recommended_sl": opt_rec["sl_premium"],
+                    "recommended_tp1": opt_rec["tp1_premium"],
+                    "squeeze_active": False,
+                    "call_unwinding_strikes": [],
+                    "put_unwinding_strikes": [],
+                    "unwinding_summary": f"AngelOne Live ATM ({atm_k}) | CE OI {ce_oi:,} · PE OI {pe_oi:,}",
+                    "strikes": [
+                        {
+                            "strike": atm_k,
+                            "distance_pct": round((atm_k - spot) / max(0.01, spot) * 100.0, 2),
+                            "ce_ltp": atm_ce.get("ltp", 0.0),
+                            "ce_oi": ce_oi,
+                            "ce_chg_oi": 0,
+                            "ce_unwinding": False,
+                            "ce_bid": atm_ce.get("bid", 0.0),
+                            "ce_ask": atm_ce.get("ask", 0.0),
+                            "ce_spread_pct": atm_ce.get("spread_pct"),
+                            "pe_ltp": atm_pe.get("ltp", 0.0),
+                            "pe_oi": pe_oi,
+                            "pe_chg_oi": 0,
+                            "pe_unwinding": False,
+                            "pe_bid": atm_pe.get("bid", 0.0),
+                            "pe_ask": atm_pe.get("ask", 0.0),
+                            "pe_spread_pct": atm_pe.get("spread_pct"),
+                        }
+                    ],
+                }
+        except Exception:
+            pass
 
         # High-Fidelity Simulation / Offline Model based on Real Cash Structure
         return self._generate_simulated_option_chain(sym_u, ltp, vwap, move_pct, direction, lot_size)

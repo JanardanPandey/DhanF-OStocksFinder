@@ -1745,7 +1745,7 @@ def _scan_ai_sniper_setups_impl(
 
     def _eval_opt_liquidity_badge(oc_payload: dict[str, Any] | None, direction: str) -> tuple[bool, str]:
         """Evaluate ATM option OI & Bid-Ask spread % from cached live Dhan option chain snapshot."""
-        if not oc_payload or oc_payload.get("source") != "DHAN_LIVE":
+        if not oc_payload or oc_payload.get("source") not in ("DHAN_LIVE", "ANGEL_LIVE"):
             return True, ""
         is_long = direction == "LONG"
         oi = int(oc_payload.get("atm_ce_oi" if is_long else "atm_pe_oi") or 0)
