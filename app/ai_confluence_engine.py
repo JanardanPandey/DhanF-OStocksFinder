@@ -1878,12 +1878,13 @@ def _scan_ai_sniper_setups_impl(
             lvp_hit: tuple[str, str, float, float] | None = None
             if lvp_bias and 3 <= t <= 6:
                 if pending_lvp is not None:
-                    pe, psl, p_vwap_ok = pending_lvp
+                    pe, psl, p_vwap_ok, pb_vol = pending_lvp
                     risk_p = abs(pe - psl) / pe * 100.0 if pe > 0 else 0.0
                     lvp_ext_open = abs(pe - o0_lvp) / o0_lvp * 100.0 if o0_lvp > 0 else 0.0
                     lvp_ext_pdc = abs(pe - pdc_p) / pdc_p * 100.0 if pdc_p > 0 else 0.0
+                    vol_expand_ok = float(bar["volume"]) >= pb_vol * 1.15
                     trig_lvp = ((c > pe and l > psl and c > cw and c > o) if lvp_bias == "LONG" else (c < pe and h < psl and c < cw and c < o))
-                    if trig_lvp and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and lvp_ext_pdc < 3.0:
+                    if trig_lvp and vol_expand_ok and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and lvp_ext_pdc < 3.0:
                         oi_block = (
                             (max_ce > 0 and pe < max_ce and (max_ce - pe) / pe < 0.004)
                             if lvp_bias == "LONG"
@@ -1900,13 +1901,15 @@ def _scan_ai_sniper_setups_impl(
                         ent_lvp = h if lvp_bias == "LONG" else l
                         sl_lvp = l if lvp_bias == "LONG" else h
                         vw_ok_lvp = (c > cw) if lvp_bias == "LONG" else (c < cw)
-                        pending_lvp = (ent_lvp, sl_lvp, vw_ok_lvp)
+                        pending_lvp = (ent_lvp, sl_lvp, vw_ok_lvp, bar_v)
 
             # Standard pivot/OI/staircase setups remain strictly <= 10:15 IST (t <= 12) and c >= min_ltp
             if (t > 12 or c < min_ltp) and lvp_hit is None:
                 continue
             ov_l = (c - float(sub_df["low"].min())) > max(1.5 * atr14, c * 0.035)
             ov_s = (float(sub_df["high"].max()) - c) > max(1.5 * atr14, c * 0.035)
+            ov_pivot_l = ((c - float(sub_df["low"].min())) / max(0.01, c)) >= 0.022
+            ov_pivot_s = ((float(sub_df["high"].max()) - c) / max(0.01, c)) >= 0.022
 
             vwap_s = sub_df["vwap"].astype(float)
             p_from_below = bool(std_p > 0 and float(vwap_s.min()) <= std_p * 1.003)
@@ -1924,16 +1927,16 @@ def _scan_ai_sniper_setups_impl(
             capped_ce = bool(max_ce > 0 and max_ce * 0.990 <= c <= max_ce * 1.003)
             capped_pe = bool(max_pe > 0 and max_pe * 0.997 <= c <= max_pe * 1.010)
 
-            fresh_r4 = bool(is_r4_conf and cam_r4 > 0 and pw <= cam_r4 < cw and c >= cam_r4 and up_wick < 0.45)
-            fresh_s4 = bool(is_s4_conf and cam_s4 > 0 and pw >= cam_s4 > cw and c <= cam_s4 and dn_wick < 0.45)
+            fresh_r4 = bool(t >= 2 and is_r4_conf and cam_r4 > 0 and pw <= cam_r4 < cw and c >= cam_r4 and up_wick < 0.45 and not ov_pivot_l)
+            fresh_s4 = bool(t >= 2 and is_s4_conf and cam_s4 > 0 and pw >= cam_s4 > cw and c <= cam_s4 and dn_wick < 0.45 and not ov_pivot_s)
             top_l, bot_l = max(std_p, cam_r2), min(std_p, cam_r2)
             top_s, bot_s = max(std_p, cam_s2), min(std_p, cam_s2)
-            pivot_lp_l = bool(std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_s.min()) <= bot_l * 1.001 and pw <= top_l < cw and c >= top_l and c > o and not ov_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            pivot_lp_s = bool(std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_l = bool(std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_s = bool(std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            p_to_r2 = bool(std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_l)
-            p_to_s2 = bool(std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_s)
+            pivot_lp_l = bool(t >= 2 and std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_s.min()) <= bot_l * 1.001 and pw <= top_l < cw and c >= top_l and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            pivot_lp_s = bool(t >= 2 and std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            cluster_bo_l = bool(t >= 2 and std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            cluster_bo_s = bool(t >= 2 and std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            p_to_r2 = bool(t >= 2 and std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_pivot_l)
+            p_to_s2 = bool(t >= 2 and std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_pivot_s)
             hold_r4 = bool(is_r4_conf and cam_r4 > 0 and cw > cam_r4 and c >= cam_r4 and c > o and not ov_l and hold_vol_ok and up_wick < 0.38 and not dead_cat_l and not capped_ce)
             hold_s4 = bool(is_s4_conf and cam_s4 > 0 and cw < cam_s4 and c <= cam_s4 and c < o and not ov_s and hold_vol_ok and dn_wick < 0.38 and not dead_cat_s and not capped_pe)
             ce_def = bool(max_ce > 0 and abs(h - max_ce) / max_ce <= 0.006 and (c < o or (h - max(o, c)) / rng >= 0.40) and c <= cw * 1.001)
@@ -2042,6 +2045,9 @@ def _scan_ai_sniper_setups_impl(
                 base_sc = int(ai_res["confluence_score"])
                 stack_bonus = (12 if len(stack) >= 3 else (8 if len(stack) == 2 else 0))
                 sc = min(99, base_sc + stack_bonus)
+                ml_val = float(ai_res.get("ml_prob", 0.0))
+                if tt == "Lowest-Vol Pullback" and ml_val < 55.0 and sc < 65:
+                    continue
                 if sc < min_score and tt != "Lowest-Vol Pullback":
                     continue
                 drvs_list = list(ai_res["key_drivers"])
