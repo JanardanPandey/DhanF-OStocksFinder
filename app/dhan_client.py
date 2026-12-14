@@ -331,21 +331,30 @@ class DhanClient:
 
         # AngelOne SmartAPI TOTP Auto-Login Fallback ONLY when Dhan is disconnected/unavailable
         if not auth["connected"]:
-            try:
-                from Angleone.client import angel_client
+            now_mono = time.monotonic()
+            ao_cooldown_until = getattr(self, "_ao_cooldown_until", 0.0)
+            if now_mono >= ao_cooldown_until:
+                if not hasattr(self, "_ao_sem"):
+                    self._ao_sem = asyncio.Semaphore(1)
+                async with self._ao_sem:
+                    try:
+                        from Angleone.client import angel_client
 
-                days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
-                ao_df = await asyncio.wait_for(
-                    asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
-                    timeout=12.0,
-                )
-                if ao_df is not None and not ao_df.empty:
-                    ao_df["oi"] = 0.0
-                    db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
-                    return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
-            except Exception as exc:
-                from app.error_logger import log_app_error
-                log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
+                        days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
+                        ao_df = await asyncio.wait_for(
+                            asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
+                            timeout=12.0,
+                        )
+                        await asyncio.sleep(0.40)
+                        if ao_df is not None and not ao_df.empty:
+                            ao_df["oi"] = 0.0
+                            db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
+                            return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
+                    except Exception as exc:
+                        from app.error_logger import log_app_error
+                        log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
+                        if "access rate" in str(exc).lower() or "rate" in str(exc).lower():
+                            self._ao_cooldown_until = time.monotonic() + 15.0
 
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30

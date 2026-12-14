@@ -110,7 +110,11 @@ async def _live_5m_candle_sync_loop() -> None:
             now_ist = datetime.datetime.now(tz_ist)
             if is_market_hours(now_ist, start_hhmm=915, end_hhmm=1535):
                 insts = db.get_instruments()
-                syms = [str(r["symbol"]).upper() for r in insts if r.get("symbol")]
+                syms = [
+                    str(r["symbol"]).upper()
+                    for r in insts
+                    if r.get("symbol") and is_valid_fno_symbol(str(r["symbol"]))
+                ]
                 if syms:
                     await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
         except Exception as exc:
