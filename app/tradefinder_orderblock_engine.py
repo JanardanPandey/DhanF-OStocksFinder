@@ -381,12 +381,8 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
             continue
         o0 = float(g.iloc[0]["open"])
         c_last = float(g.iloc[-1]["close"])
-        if o0 <= 0 or c_last < 100.0:
+        if o0 <= 0 or c_last < 350.0:
             continue
-        lv_htf = get_htf_liquidity_levels(sym, active_d_obj) or {}
-        d_ema20 = float(lv_htf.get("daily_ema20") or 0.0)
-        ob_long_trend_ok = (d_ema20 <= 0) or (o0 > d_ema20)
-        ob_short_trend_ok = (d_ema20 <= 0) or (o0 < d_ema20)
         if c_last > o0:
             bull_cnt += 1
         elif c_last < o0:

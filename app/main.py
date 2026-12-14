@@ -84,6 +84,34 @@ async def _mtm_loop() -> None:
             pass
 
 
+async def _live_5m_candle_sync_loop() -> None:
+    """Keeps 5m candles synced to SQLite during market hours (Dhan live with AngelOne TOTP fallback)."""
+    await asyncio.sleep(2)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    sem = asyncio.Semaphore(6)
+
+    async def _sync_one(sym: str) -> None:
+        async with sem:
+            try:
+                await dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False)
+            except Exception:
+                pass
+
+    while True:
+        try:
+            now_ist = datetime.datetime.now(tz_ist)
+            is_weekday = now_ist.weekday() < 5
+            hhmm = now_ist.hour * 100 + now_ist.minute
+            if is_weekday and 915 <= hhmm <= 1535:
+                insts = db.list_instruments()
+                syms = [str(r["symbol"]).upper() for r in insts if r.get("symbol")]
+                if syms:
+                    await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
+        except Exception:
+            pass
+        await asyncio.sleep(55)
+
+
 async def _radar_prewarm_loop() -> None:
     """Pre-warms HTF, AI, TradeFinder, and OrderBlock caches in worker threads so UI loads in <50ms."""
     await asyncio.sleep(3)
@@ -136,12 +164,14 @@ async def lifespan(_app: FastAPI):
     await scanner.build_watchlist(top_n=40)
     await scanner.refresh_live_momentum()
     await dhan_feed.start()
+    sync_5m_task = asyncio.create_task(_live_5m_candle_sync_loop())
     mtm_task = asyncio.create_task(_mtm_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
     retrain_task = asyncio.create_task(_auto_retrain_loop())
     try:
         yield
     finally:
+        sync_5m_task.cancel()
         mtm_task.cancel()
         prewarm_task.cancel()
         retrain_task.cancel()
