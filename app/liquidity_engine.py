@@ -172,6 +172,38 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
     if len(hist) < 3:
         return None
 
+    # Fill any missing recent 1D sessions from 5m candles so PDH/PDL/Pivots never go stale
+    try:
+        last_1d_date = hist.iloc[-1]["date"]
+        tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        after_ts = int(datetime.datetime(last_1d_date.year, last_1d_date.month, last_1d_date.day, 23, 59, 59, tzinfo=tz_ist).timestamp())
+        before_ts = int(datetime.datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=tz_ist).timestamp())
+        if before_ts > after_ts:
+            with db.connect() as conn_5m:
+                m5_rows = conn_5m.execute(
+                    "SELECT ts, open, high, low, close, volume FROM candles WHERE symbol = ? AND timeframe = '5m' AND ts > ? AND ts < ? ORDER BY ts ASC",
+                    (sym_u, after_ts, before_ts),
+                ).fetchall()
+            if m5_rows:
+                df_m5 = pd.DataFrame(m5_rows, columns=["ts", "open", "high", "low", "close", "volume"])
+                df_m5["date"] = pd.to_datetime(df_m5["ts"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+                synth_rows = []
+                for d_val, grp in df_m5.groupby("date", sort=True):
+                    if d_val > last_1d_date and d_val < target_date and len(grp) >= 5:
+                        synth_rows.append({
+                            "ts": int(grp["ts"].iloc[0]),
+                            "open": float(grp["open"].iloc[0]),
+                            "high": float(grp["high"].max()),
+                            "low": float(grp["low"].min()),
+                            "close": float(grp["close"].iloc[-1]),
+                            "volume": float(grp["volume"].sum()),
+                            "date": d_val,
+                        })
+                if synth_rows:
+                    hist = pd.concat([hist, pd.DataFrame(synth_rows)], ignore_index=True)
+    except Exception:
+        pass
+
     # Layer 1: Fresh Daily BSL / SSL = T-1 (most recent completed day)
     pdh = float(hist.iloc[-1]["high"])
     pdl = float(hist.iloc[-1]["low"])
@@ -595,6 +627,48 @@ def scan_point_in_time_liquidity_setups(
                     return len(prior) > 0 and float(prior.min()) < lvl_val * tol
                 return False
 
+            def _eval_reversal_confirmation(df_5: pd.DataFrame, entry_idx: int, dir_str: str, ai_sc: int, lvl_nm: str, lv_dict: dict[str, Any]) -> tuple[bool, bool, str, str]:
+                eb = df_5.iloc[entry_idx]
+                eprev = df_5.iloc[entry_idx - 1] if entry_idx > 0 else eb
+                eo, eh, el, ec, ev = float(eb["open"]), float(eb["high"]), float(eb["low"]), float(eb["close"]), float(eb["volume"])
+                evwap = float(eb["vwap"])
+                erng = max(0.01, eh - el)
+                body_pct = round(abs(ec - eo) / erng * 100.0, 1)
+                avg_v = float(df_5["volume"].iloc[max(0, entry_idx - 5) : entry_idx].mean()) if entry_idx > 0 else ev
+                rvol_e = round(ev / max(1.0, avg_v), 2)
+                is_l = dir_str == "LONG"
+                color_ok = (ec > eo) if is_l else (ec < eo)
+                vwap_ok = (ec > evwap) if is_l else (ec < evwap)
+                confirmed = bool(color_ok and body_pct >= 70.0 and vwap_ok and rvol_e >= 1.0)
+                ema20 = float(lv_dict.get("daily_ema20") or 0.0)
+                ema_ok = ((ec > ema20) if is_l else (ec < ema20)) if ema20 > 0 else False
+                is_oi_sweep = "OI Sweep" in lvl_nm
+                is_max_acc = bool(confirmed and (ai_sc >= 70 or (ema_ok and ai_sc >= 60) or is_oi_sweep))
+                metrics = f"Body {body_pct:.0f}% · RVOL {rvol_e:.1f}x · VWAP {'✓' if vwap_ok else '✗'}"
+                ep_pat = identify_candle_pattern(eb, eprev)
+                return confirmed, is_max_acc, metrics, ep_pat
+
+            def _eval_breakout_confirmation(df_5: pd.DataFrame, entry_idx: int, dir_str: str, ai_sc: int, lv_dict: dict[str, Any]) -> tuple[bool, bool, str, str]:
+                eb = df_5.iloc[entry_idx]
+                eprev = df_5.iloc[entry_idx - 1] if entry_idx > 0 else eb
+                eo, eh, el, ec, ev = float(eb["open"]), float(eb["high"]), float(eb["low"]), float(eb["close"]), float(eb["volume"])
+                evwap = float(eb["vwap"])
+                erng = max(0.01, eh - el)
+                body_pct = round(abs(ec - eo) / erng * 100.0, 1)
+                avg_v = float(df_5["volume"].iloc[max(0, entry_idx - 5) : entry_idx].mean()) if entry_idx > 0 else ev
+                rvol_e = round(ev / max(1.0, avg_v), 2)
+                is_l = dir_str == "LONG"
+                color_ok = (ec > eo) if is_l else (ec < eo)
+                vwap_ok = (ec > evwap) if is_l else (ec < evwap)
+                ema20 = float(lv_dict.get("daily_ema20") or 0.0)
+                ema_ok = ((ec > ema20) if is_l else (ec < ema20)) if ema20 > 0 else True
+                candle_4pt = bool(color_ok and vwap_ok and ema_ok and body_pct >= 55.0 and rvol_e >= 1.0)
+                confirmed = candle_4pt
+                is_max_acc = bool(candle_4pt and ai_sc >= 60)
+                metrics = f"Body {body_pct:.0f}% · RVOL {rvol_e:.1f}x · EMA20 {'✓' if ema_ok else '✗'}"
+                ep_pat = identify_candle_pattern(eb, eprev)
+                return confirmed, is_max_acc, metrics, ep_pat
+
             # ==========================================================
             # SETUP 1: BSL Sweep & Reversal (SHORT)
             # Must not be runaway gap up and not extended > 1.2% above VWAP
@@ -648,6 +722,9 @@ def scan_point_in_time_liquidity_setups(
                         rvol_val = round(float(bar["rvol"]), 1)
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
                         ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "SHORT")
+                        is_conf_rev, is_max_acc_rev, rev_metrics, entry_pat = _eval_reversal_confirmation(
+                            df5, entry_bar_idx, "SHORT", int(ai_conf["confluence_score"]), lvl_name, levels
+                        )
 
                         setups.append({
                             "symbol": sym,
@@ -682,6 +759,10 @@ def scan_point_in_time_liquidity_setups(
                             "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
                             "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
                             "oi_confirmed": ai_conf.get("oi_confirmed", True),
+                            "is_confirmed_reversal": is_conf_rev,
+                            "is_max_acc_reversal": is_max_acc_rev,
+                            "reversal_metrics": rev_metrics,
+                            "entry_candle_pattern": entry_pat,
                             **outcome_info,
                         })
                         found_for_sym = True
@@ -740,6 +821,9 @@ def scan_point_in_time_liquidity_setups(
                         rvol_val = round(float(bar["rvol"]), 1)
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
                         ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "LONG")
+                        is_conf_rev, is_max_acc_rev, rev_metrics, entry_pat = _eval_reversal_confirmation(
+                            df5, entry_bar_idx, "LONG", int(ai_conf["confluence_score"]), lvl_name, levels
+                        )
 
                         setups.append({
                             "symbol": sym,
@@ -774,6 +858,10 @@ def scan_point_in_time_liquidity_setups(
                             "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
                             "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
                             "oi_confirmed": ai_conf.get("oi_confirmed", True),
+                            "is_confirmed_reversal": is_conf_rev,
+                            "is_max_acc_reversal": is_max_acc_rev,
+                            "reversal_metrics": rev_metrics,
+                            "entry_candle_pattern": entry_pat,
                             **outcome_info,
                         })
                         found_for_sym = True
@@ -827,6 +915,9 @@ def scan_point_in_time_liquidity_setups(
                             bk_rvol = round(float(bar["rvol"]), 1)
                             vol_sig = f"Dry Retest ({r_rvol}x vs Bk {bk_rvol}x)" if r_rvol <= bk_rvol else f"RVOL {r_rvol}x"
                             ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "SHORT")
+                            is_conf_bo, is_max_acc_bo, bo_metrics, bo_pat = _eval_breakout_confirmation(
+                                df5, entry_bar_idx, "SHORT", int(ai_conf["confluence_score"]), levels
+                            )
 
                             setups.append({
                                 "symbol": sym,
@@ -861,6 +952,10 @@ def scan_point_in_time_liquidity_setups(
                                 "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
                                 "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
                                 "oi_confirmed": ai_conf.get("oi_confirmed", True),
+                                "is_confirmed_breakout": is_conf_bo,
+                                "is_max_acc_breakout": is_max_acc_bo,
+                                "breakout_metrics": bo_metrics,
+                                "entry_candle_pattern": bo_pat,
                                 **outcome_info,
                             })
                             found_for_sym = True
@@ -913,6 +1008,9 @@ def scan_point_in_time_liquidity_setups(
                             bk_rvol = round(float(bar["rvol"]), 1)
                             vol_sig = f"Dry Retest ({r_rvol}x vs Bk {bk_rvol}x)" if r_rvol <= bk_rvol else f"RVOL {r_rvol}x"
                             ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "LONG")
+                            is_conf_bo, is_max_acc_bo, bo_metrics, bo_pat = _eval_breakout_confirmation(
+                                df5, entry_bar_idx, "LONG", int(ai_conf["confluence_score"]), levels
+                            )
 
                             setups.append({
                                 "symbol": sym,
@@ -947,6 +1045,10 @@ def scan_point_in_time_liquidity_setups(
                                 "session_oi_change_pct": ai_conf.get("session_oi_change_pct", 0.0),
                                 "oi_badge": ai_conf.get("oi_badge", "⚪ Neutral OI"),
                                 "oi_confirmed": ai_conf.get("oi_confirmed", True),
+                                "is_confirmed_breakout": is_conf_bo,
+                                "is_max_acc_breakout": is_max_acc_bo,
+                                "breakout_metrics": bo_metrics,
+                                "entry_candle_pattern": bo_pat,
                                 **outcome_info,
                             })
                             found_for_sym = True

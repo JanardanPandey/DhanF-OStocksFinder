@@ -84,14 +84,36 @@ async def _mtm_loop() -> None:
             pass
 
 
-async def _live_alert_monitor_loop() -> None:
-    """Continuously evaluates live momentum candidates and records new alerts."""
+async def _live_5m_candle_sync_loop() -> None:
+    """Keeps 5m candles synced to SQLite during market hours (Dhan live with AngelOne TOTP fallback)."""
+    await asyncio.sleep(2)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    sem = asyncio.Semaphore(2)
+
+    async def _sync_one(sym: str) -> None:
+        async with sem:
+            try:
+                await asyncio.wait_for(
+                    dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False),
+                    timeout=15.0,
+                )
+            except Exception:
+                pass
+            await asyncio.sleep(0.20)
+
     while True:
-        await asyncio.sleep(25)
         try:
-            await scanner.refresh_live_momentum()
-        except Exception:
-            pass
+            now_ist = datetime.datetime.now(tz_ist)
+            is_weekday = now_ist.weekday() < 5
+            hhmm = now_ist.hour * 100 + now_ist.minute
+            if is_weekday and 915 <= hhmm <= 1535:
+                insts = db.get_instruments()
+                syms = [str(r["symbol"]).upper() for r in insts if r.get("symbol")]
+                if syms:
+                    await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
+        except Exception as exc:
+            print(f"[live_5m_sync] loop error: {exc}", flush=True)
+        await asyncio.sleep(30)
 
 
 async def _radar_prewarm_loop() -> None:
@@ -114,6 +136,30 @@ async def _radar_prewarm_loop() -> None:
         await asyncio.sleep(55)
 
 
+async def _auto_retrain_loop() -> None:
+    """Runs incremental post-market self-learning & LightGBM retrain once per trading day after 15:45 IST."""
+    await asyncio.sleep(30)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    last_retrained_date = ""
+    while True:
+        try:
+            now_ist = datetime.datetime.now(tz_ist)
+            today_ist = now_ist.date().isoformat()
+            is_weekday = now_ist.weekday() < 5
+            after_close = (now_ist.hour > 15) or (now_ist.hour == 15 and now_ist.minute >= 45)
+            if is_weekday and after_close and last_retrained_date != today_ist:
+                from app.liquidity_engine import get_available_liquidity_dates
+                from app.self_learning_engine import run_daily_pipeline
+
+                avail = await asyncio.to_thread(get_available_liquidity_dates)
+                if today_ist in avail:
+                    await asyncio.to_thread(run_daily_pipeline, trade_date=today_ist, auto_retrain=True)
+                    last_retrained_date = today_ist
+        except Exception:
+            pass
+        await asyncio.sleep(900)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await dhan_client.sync_fno_universe(force=False)
@@ -122,17 +168,17 @@ async def lifespan(_app: FastAPI):
     await scanner.build_watchlist(top_n=40)
     await scanner.refresh_live_momentum()
     await dhan_feed.start()
-    startup_scan = asyncio.create_task(scanner.scan_universe())
+    sync_5m_task = asyncio.create_task(_live_5m_candle_sync_loop())
     mtm_task = asyncio.create_task(_mtm_loop())
-    alert_task = asyncio.create_task(_live_alert_monitor_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
+    retrain_task = asyncio.create_task(_auto_retrain_loop())
     try:
         yield
     finally:
-        startup_scan.cancel()
+        sync_5m_task.cancel()
         mtm_task.cancel()
-        alert_task.cancel()
         prewarm_task.cancel()
+        retrain_task.cancel()
         await dhan_feed.stop()
 
 
