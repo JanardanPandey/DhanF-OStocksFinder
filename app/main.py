@@ -88,14 +88,18 @@ async def _live_5m_candle_sync_loop() -> None:
     """Keeps 5m candles synced to SQLite during market hours (Dhan live with AngelOne TOTP fallback)."""
     await asyncio.sleep(2)
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
-    sem = asyncio.Semaphore(6)
+    sem = asyncio.Semaphore(2)
 
     async def _sync_one(sym: str) -> None:
         async with sem:
             try:
-                await dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False)
+                await asyncio.wait_for(
+                    dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False),
+                    timeout=15.0,
+                )
             except Exception:
                 pass
+            await asyncio.sleep(0.20)
 
     while True:
         try:
@@ -103,13 +107,13 @@ async def _live_5m_candle_sync_loop() -> None:
             is_weekday = now_ist.weekday() < 5
             hhmm = now_ist.hour * 100 + now_ist.minute
             if is_weekday and 915 <= hhmm <= 1535:
-                insts = db.list_instruments()
+                insts = db.get_instruments()
                 syms = [str(r["symbol"]).upper() for r in insts if r.get("symbol")]
                 if syms:
                     await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
-        except Exception:
-            pass
-        await asyncio.sleep(55)
+        except Exception as exc:
+            print(f"[live_5m_sync] loop error: {exc}", flush=True)
+        await asyncio.sleep(30)
 
 
 async def _radar_prewarm_loop() -> None:
