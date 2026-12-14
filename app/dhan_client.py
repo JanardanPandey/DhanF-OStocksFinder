@@ -343,8 +343,9 @@ class DhanClient:
                     ao_df["oi"] = 0.0
                     db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
                     return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
-            except Exception:
-                pass
+            except Exception as exc:
+                from app.error_logger import log_app_error
+                log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
 
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30
@@ -683,8 +684,9 @@ class DhanClient:
                             return self._parse_dhan_option_chain(
                                 sym_u, ltp, vwap, move_pct, direction, lot_size, expiry or "", raw
                             )
-            except Exception:
-                pass
+            except Exception as exc:
+                from app.error_logger import log_app_error
+                log_app_error("dhan_client", f"Dhan option chain fetch ({sym_u})", exc)
 
         # AngelOne SmartAPI TOTP Fallback for ATM Option OI & Bid-Ask Spread
         try:
