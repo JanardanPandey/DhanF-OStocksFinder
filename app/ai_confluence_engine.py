@@ -1846,6 +1846,7 @@ def _scan_ai_sniper_setups_impl(
                     h2_ if lvp_bias == "LONG" else l2_,
                     l2_ if lvp_bias == "LONG" else h2_,
                     (c2_ >= cw2_ * 0.998) if lvp_bias == "LONG" else (c2_ <= cw2_ * 1.002),
+                    v2_,
                 )
         cand_setups_seen: dict[str, list[str]] = {}
 
