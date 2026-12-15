@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector7" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector8" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector7" defer></script>
+  <script src="/static/app.js?v=20261216_sector8" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -57,25 +57,10 @@
     <div class="tabs-shell">
       <div class="tablist" role="tablist" aria-label="Dashboard sections">
         <button type="button" role="tab" id="tab-liquidity" aria-selected="true" tabindex="0" data-panel="panel-liquidity" data-liq-preset="ALL">
-          🎯 HTF (<span id="tab-liquidity-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-reversals" aria-selected="false" tabindex="-1" data-panel="panel-liquidity" data-liq-preset="CONFIRMED_REVERSALS">
-          🔄 Confirmed Reversals (<span id="tab-reversals-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-breakouts" aria-selected="false" tabindex="-1" data-panel="panel-liquidity" data-liq-preset="CONFIRMED_BREAKOUTS">
-          🚀 Confirmed Breakouts (<span id="tab-breakouts-count">0</span>)
+          🎯 HTF Liquidity (<span id="tab-liquidity-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-ai" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="ALL">
-          🤖 AI (<span id="tab-ai-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-opt-sniper" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="OPTION_BUYER_SNIPER">
-          🎯 Option Sniper (<span id="tab-opt-sniper-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-lvp" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="LVP">
-          📉 Low-Vol Pullback (<span id="tab-lvp-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-pivot-cross" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="PIVOT_CROSS">
-          🔀 VWAP×Pivot R2/S2/R4/S4 (<span id="tab-pivot-count">0</span>)
+          🤖 AI Confluence (<span id="tab-ai-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-tradefinder" aria-selected="false" tabindex="-1" data-panel="panel-tradefinder">
           ⚡ TradeFinder &amp; Sector Pulse (<span id="tab-tf-count">0</span>)
@@ -471,6 +456,11 @@
               <div>
                 <h2 id="liquidity-caption">🎯 HTF Liquidity Radar (Daily &amp; Weekly BSL / SSL)</h2>
                 <p class="muted">Macro Liquidity Pools · Pre-Breakout Proximity Radar (⚡ Approaching) · Point-in-Time Scanner &amp; All-Day Replay (Newest On Top).</p>
+                <div id="liq-subpills" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.55rem;">
+                  <button type="button" class="btn btn-sm btn-primary" data-liq-preset="ALL">🎯 All HTF</button>
+                  <button type="button" class="btn btn-sm" data-liq-preset="CONFIRMED_REVERSALS">🔄 Confirmed Reversals (<span id="tab-reversals-count">0</span>)</button>
+                  <button type="button" class="btn btn-sm" data-liq-preset="CONFIRMED_BREAKOUTS">🚀 Confirmed Breakouts (<span id="tab-breakouts-count">0</span>)</button>
+                </div>
               </div>
               <div class="row-actions">
                 <div class="filter-group">
@@ -530,6 +520,12 @@
               <div>
                 <h2 id="ai-caption">🤖 360° Institutional AI Confluence Command Center</h2>
                 <p class="muted">LightGBM Machine Learning Model (75K+ samples) · Deep Confluence of Price Action, Volume Z-Score, Option OI Walls, HTF Liquidity &amp; Market Breadth (Ranked by AI Conviction).</p>
+                <div id="ai-subpills" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.55rem;">
+                  <button type="button" class="btn btn-sm btn-primary" data-ai-preset="ALL">🤖 All AI</button>
+                  <button type="button" class="btn btn-sm" data-ai-preset="OPTION_BUYER_SNIPER">🎯 Option Sniper (<span id="tab-opt-sniper-count">0</span>)</button>
+                  <button type="button" class="btn btn-sm" data-ai-preset="LVP">📉 Low-Vol Pullback (<span id="tab-lvp-count">0</span>)</button>
+                  <button type="button" class="btn btn-sm" data-ai-preset="PIVOT_CROSS">🔀 VWAP×Pivot (<span id="tab-pivot-count">0</span>)</button>
+                </div>
               </div>
               <div class="row-actions">
                 <div class="filter-group">
