@@ -631,7 +631,7 @@ def scan_point_in_time_liquidity_setups(
                     return len(prior) > 0 and float(prior.min()) < lvl_val * tol
                 return False
 
-            def _eval_reversal_confirmation(df_5: pd.DataFrame, entry_idx: int, dir_str: str, ai_sc: int, lvl_nm: str, lv_dict: dict[str, Any]) -> tuple[bool, bool, str, str]:
+            def _eval_reversal_confirmation(df_5: pd.DataFrame, entry_idx: int, dir_str: str, ai_sc: int, lvl_nm: str, lv_dict: dict[str, Any], ai_dict: dict[str, Any] | None = None) -> tuple[bool, bool, str, str]:
                 eb = df_5.iloc[entry_idx]
                 eprev = df_5.iloc[entry_idx - 1] if entry_idx > 0 else eb
                 eo, eh, el, ec, ev = float(eb["open"]), float(eb["high"]), float(eb["low"]), float(eb["close"]), float(eb["volume"])
@@ -640,15 +640,25 @@ def scan_point_in_time_liquidity_setups(
                 body_pct = round(abs(ec - eo) / erng * 100.0, 1)
                 avg_v = float(df_5["volume"].iloc[max(0, entry_idx - 5) : entry_idx].mean()) if entry_idx > 0 else ev
                 rvol_e = round(ev / max(1.0, avg_v), 2)
+                prev_v = float(eprev["volume"])
+                avg_v_prev = float(df_5["volume"].iloc[max(0, entry_idx - 6) : max(1, entry_idx - 1)].mean()) if entry_idx > 1 else prev_v
+                vol_dry_up = bool((prev_v <= 0.75 * max(1.0, avg_v_prev)) or (rvol_e <= 0.75))
                 is_l = dir_str == "LONG"
                 color_ok = (ec > eo) if is_l else (ec < eo)
                 vwap_ok = (ec > evwap) if is_l else (ec < evwap)
-                confirmed = bool(color_ok and body_pct >= 70.0 and vwap_ok and rvol_e >= 1.0)
+                p_vwap = float(eprev["vwap"])
+                vwap_reject = bool(vwap_ok and ((float(eprev["low"]) <= p_vwap or el <= evwap) if is_l else (float(eprev["high"]) >= p_vwap or eh >= evwap)))
+                oi_ok = bool((ai_dict or {}).get("oi_confirmed", True))
+                fut_b = str((ai_dict or {}).get("fut_buildup") or "NEUTRAL")
+                confirmed = bool(color_ok and body_pct >= 70.0 and vwap_ok and rvol_e >= 1.0 and oi_ok)
                 ema20 = float(lv_dict.get("daily_ema20") or 0.0)
                 ema_ok = ((ec > ema20) if is_l else (ec < ema20)) if ema20 > 0 else False
                 is_oi_sweep = "OI Sweep" in lvl_nm
-                is_max_acc = bool(confirmed and (ai_sc >= 70 or (ema_ok and ai_sc >= 60) or is_oi_sweep))
-                metrics = f"Body {body_pct:.0f}% · RVOL {rvol_e:.1f}x · VWAP {'✓' if vwap_ok else '✗'}"
+                is_max_acc = bool(confirmed and oi_ok and (ai_sc >= 70 or (ema_ok and ai_sc >= 60) or (vol_dry_up and ai_sc >= 55) or is_oi_sweep))
+                dry_tag = " · DryVol ✓" if vol_dry_up else ""
+                vw_tag = "VWAP Rej ✓" if vwap_reject else ("VWAP ✓" if vwap_ok else "VWAP ✗")
+                oi_tag = f" · OI {fut_b}" if fut_b != "NEUTRAL" else ""
+                metrics = f"Body {body_pct:.0f}% · RVOL {rvol_e:.1f}x · {vw_tag}{dry_tag}{oi_tag}"
                 ep_pat = identify_candle_pattern(eb, eprev)
                 return confirmed, is_max_acc, metrics, ep_pat
 
@@ -727,7 +737,7 @@ def scan_point_in_time_liquidity_setups(
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
                         ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "SHORT")
                         is_conf_rev, is_max_acc_rev, rev_metrics, entry_pat = _eval_reversal_confirmation(
-                            df5, entry_bar_idx, "SHORT", int(ai_conf["confluence_score"]), lvl_name, levels
+                            df5, entry_bar_idx, "SHORT", int(ai_conf["confluence_score"]), lvl_name, levels, ai_conf
                         )
 
                         setups.append({
@@ -826,7 +836,7 @@ def scan_point_in_time_liquidity_setups(
                         vol_sig = f"RVOL {rvol_val}x (Absorption Surge)" if rvol_val >= 1.2 else f"RVOL {rvol_val}x"
                         ai_conf = score_setup_confluence(df5, entry_bar_idx, levels, "LONG")
                         is_conf_rev, is_max_acc_rev, rev_metrics, entry_pat = _eval_reversal_confirmation(
-                            df5, entry_bar_idx, "LONG", int(ai_conf["confluence_score"]), lvl_name, levels
+                            df5, entry_bar_idx, "LONG", int(ai_conf["confluence_score"]), lvl_name, levels, ai_conf
                         )
 
                         setups.append({
