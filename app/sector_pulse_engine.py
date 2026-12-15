@@ -339,7 +339,8 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "direction": direction,
             "stocks": clean_stocks,
         })
-    sectors_list.sort(key=lambda s: abs(s["avg_pct"]), reverse=True)
+    # Sort sectors top-to-down by Bullish % and Avg % Move (strongest at top, weakest at bottom)
+    sectors_list.sort(key=lambda s: (s["bullish_pct"], s["avg_pct"]), reverse=True)
     sector_dir_map = {s["sector"]: s for s in sectors_list}
 
     # 4. 15m Multi-Color Timeline Chart (Nifty50 + All Sectors on same canvas)
@@ -422,31 +423,43 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
                 vals = [arr[i] for arr in sector_series.values() if i < len(arr)]
                 nifty_series.append(round(float(np.mean(vals)), 2) if vals else 0.0)
 
-    # 5. Top-5 Market & Sector-Aligned Low-Gap Multi-Day Range Breakouts
+    # 5. Top-10 Stocks from the Most Aligned Top 2 Sectors (Low Gap prioritized, High Gap penalized to lower rank)
     regime = nifty_info["regime"]
     target_dir = "LONG" if regime == "BULLISH" else ("SHORT" if regime == "BEARISH" else "BOTH")
 
+    if regime == "BULLISH":
+        aligned_secs = sorted(sectors_list, key=lambda s: (s["bullish_pct"], s["avg_pct"]), reverse=True)[:2]
+    elif regime == "BEARISH":
+        aligned_secs = sorted(sectors_list, key=lambda s: (s["bullish_pct"], s["avg_pct"]))[:2]
+    else:
+        aligned_secs = sorted(
+            sectors_list,
+            key=lambda s: (abs(s["bullish_pct"] - 50.0), abs(s["avg_pct"])),
+            reverse=True,
+        )[:2]
+    top2_sector_names = [s["sector"] for s in aligned_secs]
+    top2_set = set(top2_sector_names)
+
     candidates: list[dict[str, Any]] = []
     for st in stock_rows:
-        # Low gap only (<= 1.5%)
-        if abs(st["gap_pct"]) > 1.5:
+        if st["sector"] not in top2_set:
             continue
 
         sec_info = sector_dir_map.get(st["sector"])
         if not sec_info:
             continue
 
-        # Determine candidate direction
-        cand_dir = "LONG" if st["change_pct"] >= 0 else "SHORT"
+        # Determine candidate direction aligned with sector & Nifty
+        cand_dir = "LONG" if sec_info["avg_pct"] >= 0 else "SHORT"
         if target_dir != "BOTH" and cand_dir != target_dir:
             continue
+        if (cand_dir == "LONG" and st["change_pct"] <= 0) or (cand_dir == "SHORT" and st["change_pct"] >= 0):
+            continue
+
+        is_high_gap = abs(st["gap_pct"]) > 1.5
 
         # Sector must support stock & Nifty direction
         if cand_dir == "LONG":
-            if sec_info["avg_pct"] <= 0 or sec_info["vs_nifty"] < -0.15:
-                continue
-            if st["range_status"] != "BREAKOUT" and st["change_pct"] < 0.8:
-                continue
             r1_s2_hit = st["ltp"] > st["r1"]
             oi_ok = st["fut_buildup"] in ("LONG_BUILDUP", "SHORT_COVERING")
             oi_conflict = st["fut_buildup"] in ("SHORT_BUILDUP", "LONG_UNWINDING")
@@ -457,12 +470,8 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             risk = max(0.5, entry_px - sl_px)
             t1_px = round(entry_px + 1.5 * risk, 2)
             t2_px = round(entry_px + 2.5 * risk, 2)
-            signal_label = "BUY CE" if regime == "BULLISH" else "WAIT (SIDEWAYS)"
+            signal_label = "BUY CE" if regime == "BULLISH" else "CE (SIDEWAYS)"
         else:
-            if sec_info["avg_pct"] >= 0 or sec_info["vs_nifty"] > 0.15:
-                continue
-            if st["range_status"] != "BREAKDOWN" and st["change_pct"] > -0.8:
-                continue
             r1_s2_hit = st["ltp"] < st["s2"]
             oi_ok = st["fut_buildup"] in ("SHORT_BUILDUP", "LONG_UNWINDING")
             oi_conflict = st["fut_buildup"] in ("LONG_BUILDUP", "SHORT_COVERING")
@@ -473,7 +482,7 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             risk = max(0.5, sl_px - entry_px)
             t1_px = round(entry_px - 1.5 * risk, 2)
             t2_px = round(entry_px - 2.5 * risk, 2)
-            signal_label = "BUY PE" if regime == "BEARISH" else "WAIT (SIDEWAYS)"
+            signal_label = "BUY PE" if regime == "BEARISH" else "PE (SIDEWAYS)"
 
         # Rule-based quality score (NOT win probability)
         score = 40
@@ -497,6 +506,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             score -= 10
             reasons.append(f"OI Conflict ({st['fut_buildup'].replace('_', ' ').title()})")
 
+        if is_high_gap:
+            score -= 25
+            reasons.append(f"⚠️ High Gap ({st['gap_pct']:+.2f}%)")
         score = max(0, min(100, score))
         rupee_move = round(st["ltp"] - st["prev_close"], 2)
 
@@ -509,6 +521,7 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "change_pct": st["change_pct"],
             "rupee_move": rupee_move,
             "gap_pct": st["gap_pct"],
+            "high_gap": is_high_gap,
             "rvol": st["rvol"],
             "vwap": st["vwap"],
             "above_vwap": st["above_vwap"],
@@ -535,8 +548,12 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "option_contract": None,
         })
 
-    candidates.sort(key=lambda x: (x["rule_score"], abs(x["change_pct"]), x["rvol"]), reverse=True)
-    top5 = candidates[:5]
+    # Prioritize Low-Gap stocks first, then by rule_score, % move, RVOL (High-Gap pushed to lower rank)
+    candidates.sort(
+        key=lambda x: (0 if x.get("high_gap") else 1, x["rule_score"], abs(x["change_pct"]), x["rvol"]),
+        reverse=True,
+    )
+    top10 = candidates[:10]
 
     return {
         "ok": True,
@@ -551,7 +568,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "source": "snapshots" if snap_used else "5m_candles",
         },
         "sectors": sectors_list,
-        "top5_setups": top5,
+        "top2_aligned_sectors": top2_sector_names,
+        "top10_setups": top10,
+        "top5_setups": top10[:5],
     }
 
 
@@ -560,8 +579,8 @@ async def get_sector_pulse_radar(target_date: str | None = None, include_options
     if not res.get("ok"):
         return res
 
-    # Enrich Top-5 with live ATM/ITM Option Contract only when viewing today
-    if include_options and res.get("is_today") and res.get("top5_setups"):
+    # Enrich Top-10 with live ATM/ITM Option Contract only when viewing today
+    if include_options and res.get("is_today") and res.get("top10_setups"):
         from app.dhan_client import dhan
 
         async def _fetch_opt(item: dict[str, Any]) -> None:
@@ -607,6 +626,6 @@ async def get_sector_pulse_radar(target_date: str | None = None, include_options
             except Exception:
                 pass
 
-        await asyncio.gather(*[_fetch_opt(it) for it in res["top5_setups"]], return_exceptions=True)
+        await asyncio.gather(*[_fetch_opt(it) for it in res["top10_setups"]], return_exceptions=True)
 
     return res

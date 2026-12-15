@@ -2335,77 +2335,61 @@
   state.spHiddenSectors = state.spHiddenSectors || new Set();
   state.spLastData = null;
 
-  function drawSectorPulseCanvas(timeline) {
-    const canvas = document.getElementById('sp-multi-canvas');
-    if (!canvas || !timeline) return;
+  function _drawSingleLineChart(canvas, timestamps, mainArr, mainColor, refArr, showXLabels) {
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const W = canvas.width;
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-
-    const ts = timeline.timestamps || [];
-    const nifty = timeline.nifty_series || [];
-    const secMap = timeline.sector_series || {};
-    const secNames = Object.keys(secMap);
-
-    if (ts.length < 2) {
+    if (!timestamps || timestamps.length < 2 || !mainArr || !mainArr.length) {
       ctx.fillStyle = '#94a3b8';
-      ctx.font = '13px sans-serif';
-      ctx.fillText('Not enough 15m data points for timeline chart yet.', 24, H / 2);
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Not enough 15m data points.', 16, H / 2);
       return;
     }
 
-    const activeSeries = [];
-    activeSeries.push({ name: 'NIFTY 50', data: nifty, color: '#fbbf24', isNifty: true });
-    secNames.forEach((sec, idx) => {
-      if (!state.spHiddenSectors.has(sec)) {
-        activeSeries.push({ name: sec, data: secMap[sec] || [], color: SP_PALETTE[idx % SP_PALETTE.length], isNifty: false });
-      }
-    });
-
-    let minY = -0.5;
-    let maxY = 0.5;
-    activeSeries.forEach((s) => {
-      (s.data || []).forEach((v) => {
+    let minY = -0.35;
+    let maxY = 0.35;
+    [mainArr, refArr || []].forEach((arr) => {
+      arr.forEach((v) => {
         if (v < minY) minY = v;
         if (v > maxY) maxY = v;
       });
     });
-    const padY = Math.max(0.25, (maxY - minY) * 0.12);
+    const padY = Math.max(0.2, (maxY - minY) * 0.14);
     minY -= padY;
     maxY += padY;
 
-    const padL = 48;
-    const padR = 110;
-    const padT = 16;
-    const padB = 26;
+    const padL = 44;
+    const padR = 14;
+    const padT = 10;
+    const padB = showXLabels ? 22 : 10;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
-
-    const xOf = (i) => padL + (i / Math.max(1, ts.length - 1)) * plotW;
+    const xOf = (i) => padL + (i / Math.max(1, timestamps.length - 1)) * plotW;
     const yOf = (v) => padT + ((maxY - v) / Math.max(0.01, maxY - minY)) * plotH;
 
-    // Grid & Zero line
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+    // Horizontal grid & Y labels
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
     ctx.lineWidth = 1;
-    const steps = 4;
-    ctx.font = '11px monospace';
+    ctx.font = '10px monospace';
     ctx.fillStyle = '#94a3b8';
-    for (let i = 0; i <= steps; i++) {
-      const val = minY + ((maxY - minY) * i) / steps;
+    for (let i = 0; i <= 2; i++) {
+      const val = minY + ((maxY - minY) * i) / 2;
       const y = yOf(val);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(W - padR, y);
       ctx.stroke();
-      ctx.fillText(`${val >= 0 ? '+' : ''}${val.toFixed(1)}%`, 4, y + 3);
+      ctx.fillText(`${val >= 0 ? '+' : ''}${val.toFixed(1)}%`, 3, y + 3);
     }
 
+    // 0% dashed baseline
     const yZero = yOf(0);
     if (yZero >= padT && yZero <= H - padB) {
       ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
       ctx.beginPath();
       ctx.moveTo(padL, yZero);
       ctx.lineTo(W - padR, yZero);
@@ -2413,23 +2397,22 @@
       ctx.restore();
     }
 
-    // X-axis labels
-    const xStep = Math.max(1, Math.floor(ts.length / 8));
-    for (let i = 0; i < ts.length; i += xStep) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(ts[i], xOf(i) - 14, H - 7);
+    if (showXLabels) {
+      const xStep = Math.max(1, Math.floor(timestamps.length / 8));
+      for (let i = 0; i < timestamps.length; i += xStep) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(timestamps[i], xOf(i) - 14, H - 5);
+      }
     }
 
-    // Draw lines
-    activeSeries.forEach((s) => {
-      const arr = s.data || [];
-      if (!arr.length) return;
+    // Optional Nifty50 reference line
+    if (refArr && refArr.length) {
       ctx.save();
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.isNifty ? 3.2 : 1.9;
-      if (s.isNifty) ctx.setLineDash([6, 3]);
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      arr.forEach((v, i) => {
+      refArr.forEach((v, i) => {
         const x = xOf(i);
         const y = yOf(v);
         if (i === 0) ctx.moveTo(x, y);
@@ -2437,19 +2420,62 @@
       });
       ctx.stroke();
       ctx.restore();
+    }
 
-      const lastVal = arr[arr.length - 1];
-      const ly = yOf(lastVal);
-      ctx.fillStyle = s.color;
-      ctx.font = s.isNifty ? 'bold 11px sans-serif' : '10px sans-serif';
-      ctx.fillText(`${s.name} ${lastVal >= 0 ? '+' : ''}${Number(lastVal).toFixed(2)}%`, W - padR + 6, Math.max(12, Math.min(H - 12, ly + 3)));
+    // Main series line
+    ctx.save();
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    mainArr.forEach((v, i) => {
+      const x = xOf(i);
+      const y = yOf(v);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSectorPulseCharts(timeline, sectorsList) {
+    if (!timeline) return;
+    const ts = timeline.timestamps || [];
+    const nifty = timeline.nifty_series || [];
+    const secMap = timeline.sector_series || {};
+
+    const niftyCanvas = document.getElementById('sp-nifty-canvas');
+    const niftyLast = nifty.length ? nifty[nifty.length - 1] : 0;
+    _drawSingleLineChart(niftyCanvas, ts, nifty, niftyLast >= 0 ? '#22c55e' : '#ef4444', null, true);
+
+    const gridEl = document.getElementById('sp-sector-charts-grid');
+    if (!gridEl) return;
+    // Render mini-charts in the exact top-to-down sorted order of sectorsList
+    const orderedSecs = (sectorsList || []).filter((s) => secMap[s.sector]);
+    gridEl.innerHTML = orderedSecs.map((sec, idx) => {
+      const color = sec.avg_pct >= 0 ? '#22c55e' : '#ef4444';
+      return `
+        <div class="sp-mini-chart-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;font-size:0.78rem;">
+            <strong style="color:${color};">${escapeHtml(sec.sector)}</strong>
+            <span><strong>${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%</strong> <span class="muted">(${sec.bullish_pct}% Bull)</span></span>
+          </div>
+          <canvas id="sp-mini-c-${idx}" width="320" height="110"></canvas>
+        </div>
+      `;
+    }).join('');
+
+    orderedSecs.forEach((sec, idx) => {
+      const c = document.getElementById(`sp-mini-c-${idx}`);
+      const color = sec.avg_pct >= 0 ? '#22c55e' : '#ef4444';
+      _drawSingleLineChart(c, ts, secMap[sec.sector], color, nifty, false);
     });
   }
 
   function renderSectorPulse(data) {
     state.spLastData = data;
+    const topList = data.top10_setups || data.top5_setups || [];
     const countEl = document.getElementById('tab-sp-count');
-    if (countEl) countEl.textContent = String((data.top5_setups || []).length);
+    if (countEl) countEl.textContent = String(topList.length);
 
     const dateSel = document.getElementById('sp-date-select');
     if (dateSel && (data.available_dates || []).length) {
@@ -2487,37 +2513,23 @@
     const srcEl = document.getElementById('sp-chart-source');
     if (srcEl) srcEl.textContent = `Source: ${(data.timeline_chart || {}).source || '5m_candles'} · ${data.target_date || ''}`;
 
-    drawSectorPulseCanvas(data.timeline_chart);
+    drawSectorPulseCharts(data.timeline_chart, data.sectors || []);
 
-    // Legend pills
-    const legendEl = document.getElementById('sp-chart-legend');
-    if (legendEl) {
-      const secNames = Object.keys((data.timeline_chart || {}).sector_series || {});
-      legendEl.innerHTML = `<span class="sp-legend-btn" style="cursor:default;"><span class="sp-legend-dot" style="background:#fbbf24;"></span>NIFTY 50</span>` +
-        secNames.map((sec, idx) => {
-          const color = SP_PALETTE[idx % SP_PALETTE.length];
-          const hidden = state.spHiddenSectors.has(sec);
-          return `<button type="button" class="sp-legend-btn ${hidden ? 'muted-line' : ''}" data-sp-sec="${escapeHtml(sec)}"><span class="sp-legend-dot" style="background:${color};"></span>${escapeHtml(sec)}</button>`;
-        }).join('');
-      legendEl.querySelectorAll('[data-sp-sec]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const sec = btn.getAttribute('data-sp-sec');
-          if (state.spHiddenSectors.has(sec)) state.spHiddenSectors.delete(sec);
-          else state.spHiddenSectors.add(sec);
-          btn.classList.toggle('muted-line');
-          drawSectorPulseCanvas(state.spLastData?.timeline_chart);
-        });
-      });
+    const top2Wrap = document.getElementById('sp-top2-badges');
+    if (top2Wrap) {
+      top2Wrap.innerHTML = (data.top2_aligned_sectors || [])
+        .map((sec) => `<span class="sector-pill">${escapeHtml(sec)}</span>`)
+        .join('');
     }
 
-    // Top-5 Aligned Range Breakouts
-    const top5Wrap = document.getElementById('sp-top5-wrap');
-    if (top5Wrap) {
-      const list = data.top5_setups || [];
+    // Top-10 from Top 2 Aligned Sectors
+    const top10Wrap = document.getElementById('sp-top10-wrap');
+    if (top10Wrap) {
+      const list = topList;
       if (!list.length) {
-        top5Wrap.innerHTML = '<p class="muted" style="padding:0.75rem;">No low-gap (≤1.5%) sector-aligned range breakouts found for this session.</p>';
+        top10Wrap.innerHTML = '<p class="muted" style="padding:0.75rem;">No aligned stocks found in Top 2 sectors for this session.</p>';
       } else {
-        top5Wrap.innerHTML = `
+        top10Wrap.innerHTML = `
           <table class="data-table">
             <thead>
               <tr>
@@ -2549,6 +2561,7 @@
                       <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
                         <strong>${escapeHtml(s.symbol)}</strong>
                         <span class="sector-pill">${escapeHtml(s.sector)}</span>
+                        ${s.high_gap ? '<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.64rem;">⚠️ High Gap</span>' : ''}
                       </div>
                       <div class="muted" style="font-size:0.7rem;">Sector ${s.sector_avg_pct >= 0 ? '+' : ''}${s.sector_avg_pct}% (${s.sector_bullish_pct}% Bull)</div>
                     </td>
@@ -2586,7 +2599,7 @@
             </tbody>
           </table>
         `;
-        top5Wrap.querySelectorAll('.sp-top5-row').forEach((tr) => {
+        top10Wrap.querySelectorAll('.sp-top5-row').forEach((tr) => {
           const idx = Number(tr.getAttribute('data-idx'));
           const s = list[idx];
           const chartSetup = { ...s, target_price: s.target_1, level_type: `${s.box_days}D Box`, level_price: s.direction === 'LONG' ? s.box_hi : s.box_lo };
@@ -2597,32 +2610,38 @@
       }
     }
 
-    // Sector Cards Grid with expandable constituents drawer
+    // Sector Cards Grid (Sorted Top-to-Down, all stocks visible at once with full width & length)
     const grid = document.getElementById('sp-sectors-grid');
     if (grid) {
       const secs = data.sectors || [];
-      grid.innerHTML = secs.map((sec, i) => {
+      grid.innerHTML = secs.map((sec) => {
         const isBull = sec.direction === 'BULLISH';
         const isBear = sec.direction === 'BEARISH';
         const dirCls = isBull ? 'tag-long' : isBear ? 'tag-short' : '';
         return `
           <div class="sp-sector-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${escapeHtml(sec.sector)}</strong>
-              <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem;">
+              <div style="display:flex;align-items:center;gap:0.5rem;">
+                <strong style="font-size:0.95rem;">${escapeHtml(sec.sector)}</strong>
+                <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
+              </div>
+              <span style="font-size:0.78rem;">
+                <span style="color:var(--bull-text);font-weight:700;">▲ ${sec.advances} Adv</span> ·
+                <span style="color:var(--bear-text);font-weight:700;">▼ ${sec.declines} Dec</span> ·
+                vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong> · ${sec.total} Stocks
+              </span>
             </div>
             <div class="sp-sector-bar"><div style="width:${sec.bullish_pct}%;"></div></div>
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;">
-              <span><span style="color:var(--bull-text);">▲ ${sec.advances}</span> · <span style="color:var(--bear-text);">▼ ${sec.declines}</span> · vs Nifty ${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</span>
-              <button type="button" class="btn btn-sm sp-view-stocks" data-sec-idx="${i}">→ View stocks (${sec.total})</button>
-            </div>
-            <div class="sp-drawer" id="sp-drawer-${i}" hidden>
+            <div class="sp-drawer">
               ${(sec.stocks || []).map((st) => `
                 <div class="sp-drawer-row" data-sym="${escapeHtml(st.symbol)}">
-                  <div><strong>${escapeHtml(st.symbol)}</strong> <span class="sector-pill">${escapeHtml(st.sector)}</span></div>
+                  <div>
+                    <strong>${escapeHtml(st.symbol)}</strong>
+                    <span class="sector-pill">${escapeHtml(st.sector)}</span>
+                  </div>
                   <div style="text-align:right;">
                     <span style="color:${st.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;">${st.change_pct >= 0 ? '+' : ''}${st.change_pct}%</span>
-                    <span class="muted"> · ${escapeHtml(st.range_status)} · ${st.rvol}x</span>
+                    <span class="muted"> · ₹${st.ltp} · ${st.rvol}x</span>
                   </div>
                 </div>
               `).join('')}
@@ -2630,12 +2649,6 @@
           </div>
         `;
       }).join('');
-      grid.querySelectorAll('.sp-view-stocks').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const dr = document.getElementById(`sp-drawer-${btn.getAttribute('data-sec-idx')}`);
-          if (dr) dr.hidden = !dr.hidden;
-        });
-      });
       grid.querySelectorAll('.sp-drawer-row').forEach((row) => {
         row.addEventListener('click', () => openChartModal(row.getAttribute('data-sym'), '5m', null));
       });
@@ -3123,15 +3136,6 @@
         btn.disabled = false;
         btn.textContent = '↻ Refresh Pulse';
       }
-    });
-    document.getElementById('sp-toggle-all-btn')?.addEventListener('click', () => {
-      const secNames = Object.keys((state.spLastData?.timeline_chart || {}).sector_series || {});
-      if (state.spHiddenSectors.size > 0) {
-        state.spHiddenSectors.clear();
-      } else {
-        secNames.forEach((s) => state.spHiddenSectors.add(s));
-      }
-      if (state.spLastData) renderSectorPulse(state.spLastData);
     });
   }
 
