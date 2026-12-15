@@ -5,13 +5,17 @@ html[data-theme="light-grey-blue"] {
   --surface: #ffffff;
   --surface-2: #e2e8f0;
   --border: #cbd5e1;
-  --text: #0f172a;
-  --muted: #475569;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --bull: #059669;
-  --bear: #dc2626;
-  --warn: #d97706;
+  --text: #020617;
+  --muted: #1e293b;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --bull: #047857;
+  --bear: #b91c1c;
+  --warn: #b45309;
+  --warn-text: #78350f;
+  --bull-text: #065f46;
+  --bear-text: #991b1b;
+  --info-text: #1e40af;
   --radius: 10px;
 }
 
@@ -21,13 +25,17 @@ html[data-theme="emerald-gold"] {
   --surface: #ffffff;
   --surface-2: #e1efe8;
   --border: #b7d7c8;
-  --text: #0b251c;
-  --muted: #3d6355;
+  --text: #052e16;
+  --muted: #14532d;
   --accent: #047857;
   --accent-hover: #065f46;
-  --bull: #059669;
-  --bear: #dc2626;
+  --bull: #047857;
+  --bear: #b91c1c;
   --warn: #b45309;
+  --warn-text: #78350f;
+  --bull-text: #065f46;
+  --bear-text: #991b1b;
+  --info-text: #065f46;
   --radius: 10px;
 }
 
@@ -37,13 +45,17 @@ html[data-theme="royal-navy"] {
   --surface: #131d31;
   --surface-2: #1a2742;
   --border: #2a3b5c;
-  --text: #e8f1ff;
-  --muted: #94a8c9;
+  --text: #f1f5f9;
+  --muted: #cbd5e1;
   --accent: #38bdf8;
   --accent-hover: #0284c7;
   --bull: #10b981;
   --bear: #ef4444;
   --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --bull-text: #34d399;
+  --bear-text: #f87171;
+  --info-text: #38bdf8;
   --radius: 10px;
 }
 
@@ -53,13 +65,17 @@ html[data-theme="classic-dark"] {
   --surface: #121824;
   --surface-2: #182030;
   --border: #253047;
-  --text: #e6ecf7;
-  --muted: #93a1bd;
+  --text: #f1f5f9;
+  --muted: #cbd5e1;
   --accent: #3b82f6;
   --accent-hover: #2563eb;
   --bull: #10b981;
   --bear: #ef4444;
   --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --bull-text: #34d399;
+  --bear-text: #f87171;
+  --info-text: #60a5fa;
   --radius: 10px;
 }
 
@@ -91,7 +107,18 @@ body {
   font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
+  font-weight: 500;
   line-height: 1.45;
+}
+
+table td,
+table th {
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .sr-only {
@@ -458,7 +485,7 @@ th[aria-sort="descending"] .sort-icon::after {
 }
 
 .grade-aplus {
-  color: #fbbf24;
+  color: var(--warn-text);
   border-color: rgba(245, 158, 11, 0.45);
   background: rgba(245, 158, 11, 0.14);
 }
@@ -854,13 +881,13 @@ dialog::backdrop {
 
 .rank-top {
   background: rgba(245, 158, 11, 0.18);
-  color: #fbbf24;
+  color: var(--warn-text);
   border-color: rgba(245, 158, 11, 0.55);
 }
 
 .badge-monster {
   background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.45);
 }
 
@@ -890,7 +917,7 @@ dialog::backdrop {
 
 .badge-opt-warn {
   background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.45);
 }
 
@@ -1038,7 +1065,7 @@ dialog.chart-dialog .setup-detail-box {
 
 .badge-target {
   background: rgba(245, 158, 11, 0.2);
-  color: #fcd34d;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.5);
   font-weight: 700;
 }
@@ -1086,14 +1113,14 @@ dialog.chart-dialog .setup-detail-box {
 
 .badge-running-neg {
   background: rgba(245, 158, 11, 0.2);
-  color: #fbbf24;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.5);
   font-weight: 700;
 }
 
 .badge-approaching {
   background: rgba(234, 179, 8, 0.25);
-  color: #fef08a;
+  color: var(--warn-text);
   border: 1px solid rgba(234, 179, 8, 0.6);
   font-weight: 700;
 }
@@ -1128,7 +1155,7 @@ dialog.chart-dialog .setup-detail-box {
 
 .badge-lvl-swing {
   background: rgba(245, 158, 11, 0.20);
-  color: #fbbf24;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.5);
   font-size: 0.72rem;
   font-weight: 700;
@@ -1162,7 +1189,7 @@ dialog.chart-dialog .setup-detail-box {
 
 .badge-ai-b {
   background: rgba(245, 158, 11, 0.2);
-  color: #fbbf24;
+  color: var(--warn-text);
   border: 1px solid rgba(245, 158, 11, 0.5);
   font-size: 0.72rem;
   font-weight: 600;
@@ -1559,7 +1586,7 @@ dialog.quick-token-dialog {
 }
 .ob-pick-row:hover,
 .ob-pick-row.active {
-  border-color: #fbbf24;
+  border-color: var(--warn-text);
   background: rgba(251, 191, 36, 0.08);
 }
 
@@ -1909,7 +1936,7 @@ dialog.quick-token-dialog {
 }
 .ob-rich-card:hover,
 .ob-rich-card.active {
-  border-color: #fbbf24;
+  border-color: var(--warn-text);
   background: rgba(251, 191, 36, 0.08);
 }
 .ob-rich-top {

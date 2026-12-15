@@ -414,7 +414,7 @@
           byTime.set(ts, {
             time: ts,
             position: sw.direction === 'BULLISH' ? 'belowBar' : 'aboveBar',
-            color: '#38bdf8',
+            color: 'var(--info-text)',
             shape: 'square',
             text: 'SWP',
           });
@@ -1021,7 +1021,7 @@
       tr.innerHTML = `
         <td data-value="${rank}">
           <span class="rank-pill ${rank <= 3 ? 'rank-top' : ''}">#${rank}</span>
-          ${rankPercentile ? `<div class="muted" style="font-size:0.68rem;font-weight:700;margin-top:0.18rem;color:#38bdf8;">${rankPercentile}</div>` : ''}
+          ${rankPercentile ? `<div class="muted" style="font-size:0.68rem;font-weight:700;margin-top:0.18rem;color:var(--info-text);">${rankPercentile}</div>` : ''}
         </td>
         <td data-value="${m.symbol}">
           <div><strong>${m.symbol}</strong>${wlPill}</div>
@@ -1038,14 +1038,14 @@
           <div style="margin-top:0.15rem;"><span class="badge ${obCls}" style="font-size:0.66rem;">${escapeHtml(obStatus)}</span></div>
           <div style="font-size:0.68rem;color:#94a3b8;margin-top:0.2rem;line-height:1.2;">
             ${ob.weekly_ob?.zone && ob.weekly_ob.zone !== 'None' ? `<div><strong style="color:#f59e0b;">W:</strong> ${escapeHtml(ob.weekly_ob.zone)}</div>` : ''}
-            ${ob.daily_ob?.zone && ob.daily_ob.zone !== 'None' ? `<div><strong style="color:#38bdf8;">D:</strong> ${escapeHtml(ob.daily_ob.zone)}</div>` : ''}
+            ${ob.daily_ob?.zone && ob.daily_ob.zone !== 'None' ? `<div><strong style="color:var(--info-text);">D:</strong> ${escapeHtml(ob.daily_ob.zone)}</div>` : ''}
             ${ob.hourly_ob?.zone && ob.hourly_ob.zone !== 'None' ? `<div><strong style="color:#a855f7;">1H:</strong> ${escapeHtml(ob.hourly_ob.zone)}</div>` : ''}
             ${ob.htf_warning ? `<div style="color:#ef4444;font-weight:700;">⚠️ ${escapeHtml(ob.htf_warning)}</div>` : ''}
           </div>
           <div class="muted" style="font-size:0.68rem;margin-top:0.15rem;">SL ₹${ob.s1 ?? '—'} · R1 ₹${ob.r1 ?? '—'}</div>
         </td>
         <td data-value="${opt.strike || 0}">
-          <div style="font-size:0.82rem;font-weight:700;color:#38bdf8;">🎯 ${escapeHtml(opt.option_name || '—')}</div>
+          <div style="font-size:0.82rem;font-weight:700;color:var(--info-text);">🎯 ${escapeHtml(opt.option_name || '—')}</div>
           <div style="font-size:0.72rem;color:#cbd5e1;">~₹${opt.est_premium ?? '—'} · 1L (x${opt.lot_size ?? 1}): ₹${Number(opt.est_capital_inr || 0).toLocaleString('en-IN')}</div>
           <div class="muted" style="font-size:0.70rem;">SL ₹${opt.sl_premium ?? '—'} | TP ₹${opt.tp1_premium ?? '—'} (${opt.expected_roi || '+45%'})</div>
         </td>
@@ -1180,7 +1180,7 @@
         <td data-value="${a.symbol}">
           <div><strong>${a.symbol}</strong> <span class="badge ${dirCls}">${a.direction}</span></div>
           <div class="muted" style="font-size:0.70rem;">₹${Number(a.price).toLocaleString('en-IN', {minimumFractionDigits: 2})}</div>
-          ${a.rr_ratio ? `<div style="font-size:0.68rem;color:#38bdf8;font-weight:700;margin-top:2px;">RR ${escapeHtml(a.rr_ratio)} (+${a.reward_pts} pts)</div>` : ''}
+          ${a.rr_ratio ? `<div style="font-size:0.68rem;color:var(--info-text);font-weight:700;margin-top:2px;">RR ${escapeHtml(a.rr_ratio)} (+${a.reward_pts} pts)</div>` : ''}
         </td>
         <td data-value="${ev}">
           <div><span class="badge ${evCls}">${escapeHtml(ev.replaceAll('_', ' '))}</span></div>
@@ -1196,7 +1196,7 @@
           <div class="muted" style="font-size:0.70rem;">S1 ₹${a.s1} · R1 ₹${a.r1}</div>
         </td>
         <td data-value="${a.option_est_premium}">
-          <div style="font-size:0.80rem;font-weight:700;color:#38bdf8;">🎯 ${escapeHtml(a.option_strike_name || '—')}</div>
+          <div style="font-size:0.80rem;font-weight:700;color:var(--info-text);">🎯 ${escapeHtml(a.option_strike_name || '—')}</div>
           ${a.option_chain_sr ? `<div style="font-size:0.70rem;color:#cbd5e1;font-weight:600;margin:2px 0;">📊 ${escapeHtml(a.option_chain_sr)}</div>` : ''}
           <div class="muted" style="font-size:0.70rem;">Prem: ~₹${a.option_est_premium} · 1L: ₹${Number(a.option_lot_capital || 0).toLocaleString('en-IN')}</div>
           <div class="muted" style="font-size:0.70rem;">SL ₹${a.option_sl_premium} | TP1 ₹${a.option_tp1_premium}</div>
@@ -1204,7 +1204,7 @@
         <td data-value="${escapeHtml(a.oi_build_up)}">
           <div style="font-size:0.76rem;font-weight:700;color:${a.direction === 'LONG' ? '#10b981' : '#ef4444'}">${escapeHtml(a.oi_build_up || '—')}</div>
           ${a.candle_pattern ? `<div class="badge badge-pattern" style="margin-top:2px;">🕯️ ${escapeHtml(a.candle_pattern)}</div>` : ''}
-          ${a.volume_reaction ? `<div style="font-size:0.68rem;color:#fbbf24;font-weight:600;margin-top:2px;">${escapeHtml(a.volume_reaction)}</div>` : ''}
+          ${a.volume_reaction ? `<div style="font-size:0.68rem;color:var(--warn-text);font-weight:600;margin-top:2px;">${escapeHtml(a.volume_reaction)}</div>` : ''}
           <div class="muted" style="font-size:0.70rem;">Delta ${escapeHtml(a.vol_delta_shares || '—')}</div>
         </td>
         <td>
@@ -1339,39 +1339,39 @@
 
         const locState = s.t1_location_state || '';
         const locBadge = locState === 'AIR_POCKET_VACUUM'
-          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
+          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:var(--bull-text);border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
           : (locState === 'GATE_S&R_TEST'
-            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
+            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:var(--bear-text);border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
             : (locState === 'DAY2_FOLLOW_THROUGH'
               ? `<span class="badge" style="background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Day-2 Follow-Through')}">⚡ Day-2 Sprint</span>`
               : ''));
 
         const arch = s.m5_archetype || '';
         const archBadge = arch === 'OPEN_DRIVE'
-          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
+          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
           : (arch === 'SPRING_ABSORPTION'
-            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
+            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:var(--info-text);border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
             : (arch === 'VWAP_HOLD_BOUNCE'
               ? `<span class="badge" style="background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);font-size:0.71rem;">⚓ VWAP Hold</span>`
               : (arch === 'BREAKOUT_DRY_SHELF'
-                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:#facc15;border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
+                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:var(--warn-text);border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
                 : '')));
 
         const oiBadge = s.oi_badge && !s.oi_badge.includes('Neutral')
-          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? '#34d399' : (s.oi_badge.includes('Short Buildup') ? '#f87171' : '#fbbf24')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
+          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? 'var(--bull-text)' : (s.oi_badge.includes('Short Buildup') ? 'var(--bear-text)' : 'var(--warn-text)')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
           : '';
 
         const optLiquidityBadge = s.opt_liquidity_badge
-          ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? '#34d399' : '#fbbf24'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
+          ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? 'var(--bull-text)' : 'var(--warn-text)'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
           : '';
         const revConfBadge = s.is_confirmed_reversal
-          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
+          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:var(--bull-text);border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
           : '';
         const maxAccBadge = (s.is_max_acc_reversal || s.is_max_acc_breakout)
-          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:#fde68a;border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:var(--warn-text);border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
           : '';
         const boConfBadge = s.is_confirmed_breakout
-          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
+          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:var(--info-text);border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
           : '';
 
         tr.innerHTML = `
@@ -1398,7 +1398,7 @@
               ${boConfBadge}
               ${maxAccBadge}
             </div>
-            ${(s.entry_candle_pattern || s.candle_pattern) ? `<div style="font-size:0.75rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.entry_candle_pattern || s.candle_pattern)}${s.reversal_metrics && !s.is_confirmed_reversal ? ` <span class="muted">(${escapeHtml(s.reversal_metrics)})</span>` : ''}</div>` : ''}
+            ${(s.entry_candle_pattern || s.candle_pattern) ? `<div style="font-size:0.75rem;font-weight:600;color:var(--warn-text);margin-top:0.25rem;">🕯️ ${escapeHtml(s.entry_candle_pattern || s.candle_pattern)}${s.reversal_metrics && !s.is_confirmed_reversal ? ` <span class="muted">(${escapeHtml(s.reversal_metrics)})</span>` : ''}</div>` : ''}
             <div class="muted" style="font-size:0.72rem;margin-top:0.15rem;">${escapeHtml(s.notes || '')}</div>
           </td>
           <td data-value="${s.entry_price}">
@@ -1414,7 +1414,7 @@
             ${s.outcome_time ? `<div class="muted" style="font-size:0.72rem;margin-top:0.2rem;">Hit: ${escapeHtml(s.outcome_time)}</div>` : ''}
           </td>
           <td data-value="${s.risk_pts > 0 ? (s.reward_pts / s.risk_pts) : 0}">
-            <div style="font-weight:700;color:#38bdf8;">${escapeHtml(s.rr_ratio)}</div>
+            <div style="font-weight:700;color:var(--info-text);">${escapeHtml(s.rr_ratio)}</div>
             <div class="muted" style="font-size:0.72rem;font-weight:600;color:#94a3b8;">${escapeHtml(s.volume_signature || `RVOL ${s.rvol}x`)}</div>
           </td>
           <td>
@@ -1547,7 +1547,7 @@
           regimeEl.style.color = '#10b981';
         } else {
           regimeEl.textContent = 'SELECTIVE ROTATION 🎯';
-          regimeEl.style.color = '#38bdf8';
+          regimeEl.style.color = 'var(--info-text)';
         }
       }
       if (breadthEl) {
@@ -1578,13 +1578,13 @@
       if (!displaySetups.length) {
         let msg;
         if (selectedGrade === 'BEST_OF_DAY') {
-          msg = `🏆 No <strong>Best of the Day (Early)</strong> setups (AI ≥ 75% + Leading/Lagging Sector + Stair ≥ 0.85 + R-Factor ≥ 2.0) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"Grade A+ Only"</strong> or <strong>"All Setups"</strong> to view all ${allSetups.length} setups.</span>`;
+          msg = `🏆 No <strong>Best of the Day (Early)</strong> setups (AI ≥ 75% + Leading/Lagging Sector + Stair ≥ 0.85 + R-Factor ≥ 2.0) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:var(--info-text);margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"Grade A+ Only"</strong> or <strong>"All Setups"</strong> to view all ${allSetups.length} setups.</span>`;
         } else if (selectedGrade === 'OPTION_BUYER_SNIPER') {
-          msg = `🎯 No <strong>Option Buyer Sniper</strong> setups (Pure ML ≥ 65% + 2x/3x Stacked or Lowest-Vol Pullback ≥ 60%) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"All Setups"</strong> to view all ${allSetups.length} setups.</span>`;
+          msg = `🎯 No <strong>Option Buyer Sniper</strong> setups (Pure ML ≥ 65% + 2x/3x Stacked or Lowest-Vol Pullback ≥ 60%) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:var(--info-text);margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"All Setups"</strong> to view all ${allSetups.length} setups.</span>`;
         } else if (selectedGrade === 'GRADE_A_PLUS') {
-          msg = `⚠️ No Grade A+ setups (≥75%) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Found ${aSetups.length} Grade A setups (60%-74%) and ${allSetups.length} total setups. Switch filter above to <strong>"Grade A &amp; Above"</strong> or <strong>"All Setups"</strong> to view.</span>`;
+          msg = `⚠️ No Grade A+ setups (≥75%) currently active in session ${escapeHtml(data.trade_date || selectedDate)}.<br><span style="font-size:0.84rem;color:var(--info-text);margin-top:0.4rem;display:inline-block;">💡 Found ${aSetups.length} Grade A setups (60%-74%) and ${allSetups.length} total setups. Switch filter above to <strong>"Grade A &amp; Above"</strong> or <strong>"All Setups"</strong> to view.</span>`;
         } else if (selectedGrade === 'GRADE_A') {
-          msg = `⚠️ No Grade A setups (≥60%) currently active.<br><span style="font-size:0.84rem;color:#38bdf8;margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"All Setups"</strong> to view all ${allSetups.length} ranked setups.</span>`;
+          msg = `⚠️ No Grade A setups (≥60%) currently active.<br><span style="font-size:0.84rem;color:var(--info-text);margin-top:0.4rem;display:inline-block;">💡 Switch filter above to <strong>"All Setups"</strong> to view all ${allSetups.length} ranked setups.</span>`;
         } else {
           msg = `⚡ Session ${escapeHtml(data.trade_date || selectedDate)} is LIVE. Point-in-time setups will stream in as 5m candles close and liquidity triggers match.`;
         }
@@ -1604,43 +1604,43 @@
 
         const locState = s.t1_location_state || '';
         const locBadge = locState === 'AIR_POCKET_VACUUM'
-          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:#34d399;border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
+          ? `<span class="badge" style="background:rgba(16,185,129,0.18);color:var(--bull-text);border:1px solid rgba(16,185,129,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Air Pocket')}">🚀 Air Pocket (${s.air_pocket_headroom_pct || 0}%)</span>`
           : (locState === 'GATE_S&R_TEST'
-            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
+            ? `<span class="badge" style="background:rgba(239,68,68,0.18);color:var(--bear-text);border:1px solid rgba(239,68,68,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'At-The-Gate S&R')}">🎯 S&amp;R Gate</span>`
             : (locState === 'DAY2_FOLLOW_THROUGH'
               ? `<span class="badge" style="background:rgba(168,85,247,0.18);color:#c084fc;border:1px solid rgba(168,85,247,0.35);font-size:0.71rem;" title="${escapeHtml(s.t1_location_summary || 'Day-2 Follow-Through')}">⚡ Day-2 Sprint</span>`
               : ''));
 
         const arch = s.m5_archetype || '';
         const archBadge = arch === 'OPEN_DRIVE'
-          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:#fbbf24;border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
+          ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);border:1px solid rgba(245,158,11,0.35);font-size:0.71rem;">🏎️ Open-Drive</span>`
           : (arch === 'SPRING_ABSORPTION'
-            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:#38bdf8;border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
+            ? `<span class="badge" style="background:rgba(14,165,233,0.18);color:var(--info-text);border:1px solid rgba(14,165,233,0.35);font-size:0.71rem;">🌊 Spring Sweep</span>`
             : (arch === 'VWAP_HOLD_BOUNCE'
               ? `<span class="badge" style="background:rgba(99,102,241,0.18);color:#818cf8;border:1px solid rgba(99,102,241,0.35);font-size:0.71rem;">⚓ VWAP Hold</span>`
               : (arch === 'BREAKOUT_DRY_SHELF'
-                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:#facc15;border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
+                ? `<span class="badge" style="background:rgba(234,179,8,0.18);color:var(--warn-text);border:1px solid rgba(234,179,8,0.35);font-size:0.71rem;">📦 Dry Shelf</span>`
                 : '')));
 
         const oiBadge = s.oi_badge && !s.oi_badge.includes('Neutral')
-          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? '#34d399' : (s.oi_badge.includes('Short Buildup') ? '#f87171' : '#fbbf24')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
+          ? `<span class="badge" style="background:${s.oi_badge.includes('Long Buildup') ? 'rgba(16,185,129,0.18)' : (s.oi_badge.includes('Short Buildup') ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)')};color:${s.oi_badge.includes('Long Buildup') ? 'var(--bull-text)' : (s.oi_badge.includes('Short Buildup') ? 'var(--bear-text)' : 'var(--warn-text)')};border:1px solid rgba(255,255,255,0.15);font-size:0.71rem;" title="Futures Open Interest 4-Quadrant Buildup">${escapeHtml(s.oi_badge)}</span>`
           : '';
 
         const optLiquidityBadge = s.opt_liquidity_badge
-          ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? '#34d399' : '#fbbf24'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
+          ? `<span class="badge" style="background:${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.18)'};color:${s.opt_liquidity_ok !== false ? 'var(--bull-text)' : 'var(--warn-text)'};border:1px solid ${s.opt_liquidity_ok !== false ? 'rgba(16,185,129,0.35)' : 'rgba(245,158,11,0.4)'};font-size:0.71rem;" title="ATM Option OI & Bid-Ask Spread Guard (Dhan Live)">${escapeHtml(s.opt_liquidity_badge)}</span>`
           : '';
         const revConfBadge = s.is_confirmed_reversal
-          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:#34d399;border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
+          ? `<span class="badge" style="background:rgba(16,185,129,0.2);color:var(--bull-text);border:1px solid rgba(16,185,129,0.45);font-size:0.71rem;font-weight:700;" title="4-Point Reversal Confirmation: Color + Body >= 70% + VWAP + RVOL >= 1.0x">🔄 Confirmed (${escapeHtml(s.reversal_metrics || '')})</span>`
           : '';
         const maxAccBadge = (s.is_max_acc_reversal || s.is_max_acc_breakout)
-          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:#fde68a;border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.28));color:var(--warn-text);border:1px solid rgba(245,158,11,0.7);font-size:0.71rem;font-weight:700;" title="Max Accuracy Sniper Tier">🏆 MAX ACC</span>`
           : '';
         const boConfBadge = s.is_confirmed_breakout
-          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
+          ? `<span class="badge" style="background:rgba(56,189,248,0.18);color:var(--info-text);border:1px solid rgba(56,189,248,0.45);font-size:0.71rem;font-weight:700;" title="Confirmed Breakout: Color + VWAP + Daily EMA20 + (Body>=55% & RVOL>=1.0x or AI>=70)">🚀 Confirmed BO (${escapeHtml(s.breakout_metrics || '')})</span>`
           : '';
 
         const bestDayBadge = s.is_best_of_day
-          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.25));color:#fde68a;border:1px solid rgba(245,158,11,0.65);font-size:0.72rem;font-weight:700;" title="AI ≥ 75% + Leading/Lagging Sector + Staircase ≥ 0.85 + R-Factor ≥ 2.0">🏆 Best of the Day (Early)</span>`
+          ? `<span class="badge" style="background:linear-gradient(135deg,rgba(245,158,11,0.28),rgba(16,185,129,0.25));color:var(--warn-text);border:1px solid rgba(245,158,11,0.65);font-size:0.72rem;font-weight:700;" title="AI ≥ 75% + Leading/Lagging Sector + Staircase ≥ 0.85 + R-Factor ≥ 2.0">🏆 Best of the Day (Early)</span>`
           : '';
         const optSniperBadge = s.is_option_buyer_sniper
           ? `<span class="badge" style="background:linear-gradient(135deg,rgba(16,185,129,0.25),rgba(56,189,248,0.25));color:#6ee7b7;border:1px solid rgba(16,185,129,0.6);font-size:0.71rem;font-weight:700;" title="Option Buyer Sniper: Pure ML ≥ 65% + Stacked (or Lowest-Vol Pullback ≥ 60%)">🎯 OPT SNIPER</span>`
@@ -1652,7 +1652,7 @@
 
         const drivers = s.ai_drivers || [];
         const driversHtml = drivers.length > 0
-          ? drivers.map((d) => `<span class="driver-pill" style="display:inline-block;background:rgba(56,189,248,0.12);color:#38bdf8;padding:2px 7px;border-radius:4px;font-size:0.71rem;margin:2px 3px 2px 0;border:1px solid rgba(56,189,248,0.25);">✓ ${escapeHtml(d)}</span>`).join('')
+          ? drivers.map((d) => `<span class="driver-pill" style="display:inline-block;background:rgba(56,189,248,0.12);color:var(--info-text);padding:2px 7px;border-radius:4px;font-size:0.71rem;margin:2px 3px 2px 0;border:1px solid rgba(56,189,248,0.25);">✓ ${escapeHtml(d)}</span>`).join('')
           : '<span class="muted" style="font-size:0.72rem;">Baseline Technicals</span>';
 
         tr.innerHTML = `
@@ -1673,8 +1673,8 @@
           <td data-value="${s.ai_score || 0}">
             <div style="display:flex;flex-direction:column;gap:3px;">
               <span class="badge ${aiCls}" style="font-size:0.86rem;padding:3px 8px;font-weight:700;">🤖 ${aiScore}% [${escapeHtml(aiGrade)}]</span>
-              ${Number(s.ml_prob || 0) > 0 ? `<span style="font-size:0.68rem;font-weight:700;color:#38bdf8;">Pure ML: ${Number(s.ml_prob).toFixed(1)}%</span>` : ''}
-              <span style="font-size:0.68rem;font-weight:700;color:${s.ai_verdict === 'WATCH_ONLY' ? '#fbbf24' : (aiGrade === 'A+' ? '#10b981' : (aiGrade === 'A' ? '#38bdf8' : '#fbbf24'))};">${escapeHtml(s.ai_verdict || 'NEUTRAL')}</span>
+              ${Number(s.ml_prob || 0) > 0 ? `<span style="font-size:0.68rem;font-weight:700;color:var(--info-text);">Pure ML: ${Number(s.ml_prob).toFixed(1)}%</span>` : ''}
+              <span style="font-size:0.68rem;font-weight:700;color:${s.ai_verdict === 'WATCH_ONLY' ? 'var(--warn-text)' : (aiGrade === 'A+' ? '#10b981' : (aiGrade === 'A' ? 'var(--info-text)' : 'var(--warn-text)'))};">${escapeHtml(s.ai_verdict || 'NEUTRAL')}</span>
             </div>
           </td>
           <td data-value="${escapeHtml(s.setup_name)}">
@@ -1685,7 +1685,7 @@
               ${oiBadge}
               ${optLiquidityBadge}
             </div>
-            ${s.candle_pattern ? `<div style="font-size:0.74rem;font-weight:600;color:#fcd34d;margin-top:0.25rem;">🕯️ ${escapeHtml(s.candle_pattern)}</div>` : ''}
+            ${s.candle_pattern ? `<div style="font-size:0.74rem;font-weight:600;color:var(--warn-text);margin-top:0.25rem;">🕯️ ${escapeHtml(s.candle_pattern)}</div>` : ''}
           </td>
           <td>
             <div style="max-width:320px;line-height:1.4;">${driversHtml}</div>
@@ -1700,7 +1700,7 @@
           </td>
           <td data-value="${s.risk_pts > 0 ? (s.reward_pts / s.risk_pts) : 0}">
             <div><span class="badge ${s.outcome_badge || 'badge-retest'}">${escapeHtml(s.outcome_label || s.outcome || 'Active')}</span></div>
-            <div style="font-weight:700;color:#38bdf8;font-size:0.76rem;margin-top:0.15rem;">RR ${escapeHtml(s.rr_ratio)}</div>
+            <div style="font-weight:700;color:var(--info-text);font-size:0.76rem;margin-top:0.15rem;">RR ${escapeHtml(s.rr_ratio)}</div>
           </td>
           <td>
             <div class="row-actions">
@@ -1779,7 +1779,7 @@
       if (dialLbl) {
         const tag = sentPct >= 65 ? 'STRONG BUY' : (sentPct >= 55 ? 'BUY' : (sentPct <= 35 ? 'STRONG SELL' : (sentPct <= 45 ? 'SELL' : 'NEUTRAL')));
         dialLbl.textContent = `${tag} (${sentPct.toFixed(0)}%)`;
-        dialLbl.style.color = sentPct >= 55 ? '#60a5fa' : (sentPct <= 45 ? '#f87171' : '#94a3b8');
+        dialLbl.style.color = sentPct >= 55 ? '#60a5fa' : (sentPct <= 45 ? 'var(--bear-text)' : '#94a3b8');
       }
 
       const kpiPulse = document.getElementById('tf-kpi-pulse');
@@ -1794,7 +1794,7 @@
           ? sum.leading_sector_dir === 'BULLISH'
           : (topSecObj ? Number(topSecObj.r_factor || 0) >= 0 : true);
         kpiSec.textContent = secName !== '—' ? `${secName} ${isBullSec ? '▲' : '▼'}` : '—';
-        kpiSec.style.color = secName === '—' ? '#38bdf8' : (isBullSec ? '#10b981' : '#ef4444');
+        kpiSec.style.color = secName === '—' ? 'var(--info-text)' : (isBullSec ? '#10b981' : '#ef4444');
       }
       const kpiAvg = document.getElementById('tf-kpi-avg');
       if (kpiAvg) kpiAvg.textContent = Number(sum.avg_rfactor || 0).toFixed(2);
@@ -1818,7 +1818,7 @@
             <div class="tf-vbar-half-up">${isBull ? `<div class="tf-vbar-pill-up" style="height:${hPct}%"></div>` : ''}</div>
             <div class="tf-vbar-half-dn">${!isBull ? `<div class="tf-vbar-pill-dn" style="height:${hPct}%"></div>` : ''}</div>
           </div>
-          <div class="tf-vbar-lbl" style="color:${isBull ? '#60a5fa' : '#f87171'};">${escapeHtml(sec.sector)}</div>
+          <div class="tf-vbar-lbl" style="color:${isBull ? '#60a5fa' : 'var(--bear-text)'};">${escapeHtml(sec.sector)}</div>
           <div class="tf-vbar-val">${sec.avg_move_pct >= 0 ? '+' : ''}${sec.avg_move_pct}%</div>
         `;
         col.addEventListener('click', () => {
@@ -1853,7 +1853,7 @@
           const dnPct = (dnCnt / secStocks.length * 100).toFixed(1);
           if (drillAdFill) drillAdFill.style.width = `${upPct}%`;
           if (drillAdText) {
-            drillAdText.innerHTML = `<span style="color:#34d399;">🟢 ${upCnt} stocks (${upPct}% Up)</span><span style="color:#f87171;">🔴 ${dnCnt} stocks (${dnPct}% Down)</span>`;
+            drillAdText.innerHTML = `<span style="color:var(--bull-text);">🟢 ${upCnt} stocks (${upPct}% Up)</span><span style="color:var(--bear-text);">🔴 ${dnCnt} stocks (${dnPct}% Down)</span>`;
           }
           drillTbody.innerHTML = '';
           secStocks.forEach((st) => {
@@ -1937,7 +1937,7 @@
             <td><strong>${escapeHtml(s.symbol)}</strong><div class="muted" style="font-size:0.68rem;">₹${Number(s.entry_price).toLocaleString('en-IN')} · ${escapeHtml(s.sector || '')}</div></td>
             <td><span class="${isB ? 'tf-pct-bull' : 'tf-pct-bear'}">${s.move_pct >= 0 ? '+' : ''}${s.move_pct}%</span></td>
             <td><strong>${Number(s.r_factor).toFixed(2)}</strong></td>
-            <td><strong style="color:#fbbf24;">🔥 ${s.streak || 1}</strong></td>
+            <td><strong style="color:var(--warn-text);">🔥 ${s.streak || 1}</strong></td>
             <td><span class="${isB ? 'tf-arrow-up' : 'tf-arrow-dn'}">${isB ? '⬆' : '⬇'}</span></td>
             <td><span class="badge ${escapeHtml(s.outcome_badge)}" style="font-size:0.68rem;">${escapeHtml(s.outcome_label)}</span></td>
             <td>
@@ -2012,8 +2012,8 @@
       <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
         <rect x="${padL}" y="${Math.min(obY1, obY2).toFixed(1)}" width="${plotW}" height="${Math.max(3, Math.abs(obY2 - obY1)).toFixed(1)}" fill="${obFill}" stroke="${obStroke}" stroke-width="0.8"/>
         ${lvlLine(s.tp2, 'R2', '#10b981')}
-        ${lvlLine(s.tp1, 'R1', '#34d399')}
-        ${lvlLine(s.z_entry, 'Z', '#fbbf24')}
+        ${lvlLine(s.tp1, 'R1', 'var(--bull-text)')}
+        ${lvlLine(s.z_entry, 'Z', 'var(--warn-text)')}
         ${lvlLine(s.sl_invalidation, 'S1', '#ef4444')}
         <polyline points="${vwapPts}" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4,3"/>
         ${candlesSvg}
@@ -2040,15 +2040,15 @@
         </div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.35rem;font-size:0.76rem;">
-        <span><strong>₹${Number(s.cmp || s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:${isBull ? '#34d399' : '#f87171'};">(${s.move_pct >= 0 ? '+' : ''}${s.move_pct || 0}%)</span></span>
-        <span class="badge" style="background:rgba(56,189,248,0.14);color:#38bdf8;font-size:0.68rem;">${escapeHtml(s.buildup || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP'))} · ${vwapDist >= 0 ? '+' : ''}${vwapDist}% VWAP</span>
+        <span><strong>₹${Number(s.cmp || s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:${isBull ? 'var(--bull-text)' : 'var(--bear-text)'};">(${s.move_pct >= 0 ? '+' : ''}${s.move_pct || 0}%)</span></span>
+        <span class="badge" style="background:rgba(56,189,248,0.14);color:var(--info-text);font-size:0.68rem;">${escapeHtml(s.buildup || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP'))} · ${vwapDist >= 0 ? '+' : ''}${vwapDist}% VWAP</span>
       </div>
       <div class="ob-chart-box">${_buildObChartSvg(s)}</div>
       <div class="ob-kv-grid">
         <div class="ob-kv"><span>OB Zone</span><strong>₹${Number(s.ob_low).toLocaleString('en-IN')} – ₹${Number(s.ob_high).toLocaleString('en-IN')}</strong></div>
         <div class="ob-kv"><span>RULE &amp; R:R</span><strong>PICK #${s.rank} · ${escapeHtml(s.rr_ratio)}</strong></div>
-        <div class="ob-kv"><span>Z Entry / S1 Stop</span><strong style="color:#fbbf24;">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:#f87171;font-size:0.76rem;">/ ₹${Number(s.sl_invalidation).toLocaleString('en-IN')}</span></div>
-        <div class="ob-kv"><span>Targets R1 / R2</span><strong style="color:#34d399;">₹${Number(s.tp1).toLocaleString('en-IN')} / ₹${Number(s.tp2).toLocaleString('en-IN')}</strong></div>
+        <div class="ob-kv"><span>Z Entry / S1 Stop</span><strong style="color:var(--warn-text);">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong> <span style="color:var(--bear-text);font-size:0.76rem;">/ ₹${Number(s.sl_invalidation).toLocaleString('en-IN')}</span></div>
+        <div class="ob-kv"><span>Targets R1 / R2</span><strong style="color:var(--bull-text);">₹${Number(s.tp1).toLocaleString('en-IN')} / ₹${Number(s.tp2).toLocaleString('en-IN')}</strong></div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.5rem;">
         <span class="badge ${escapeHtml(s.outcome_badge)}">${escapeHtml(s.outcome_label)}</span>
@@ -2123,15 +2123,15 @@
             </div>
             <div class="ob-rich-mid">
               <div>
-                <div class="ob-rich-move" style="color:${isBull ? '#34d399' : '#f87171'};">${s.move_pct >= 0 ? '+' : ''}${s.move_pct ?? 0}%</div>
+                <div class="ob-rich-move" style="color:${isBull ? 'var(--bull-text)' : 'var(--bear-text)'};">${s.move_pct >= 0 ? '+' : ''}${s.move_pct ?? 0}%</div>
                 <div class="muted" style="font-size:0.68rem;">₹${Number(s.cmp || s.z_entry).toLocaleString('en-IN')} · ${escapeHtml(s.trigger_time)}</div>
               </div>
               <div>${_buildSparklineSvg(s.sparkline || [], isBull)}</div>
             </div>
             <div class="ob-rich-strip">
               <div><span>S1 STOP</span><strong>₹${Number(s.sl_invalidation).toLocaleString('en-IN')}</strong></div>
-              <div><span>Z ENTRY</span><strong style="color:#fbbf24;">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong></div>
-              <div><span>R1 TGT</span><strong style="color:#34d399;">₹${Number(s.tp1).toLocaleString('en-IN')}</strong></div>
+              <div><span>Z ENTRY</span><strong style="color:var(--warn-text);">₹${Number(s.z_entry).toLocaleString('en-IN')}</strong></div>
+              <div><span>R1 TGT</span><strong style="color:var(--bull-text);">₹${Number(s.tp1).toLocaleString('en-IN')}</strong></div>
               <div><span>R:R</span><strong>${escapeHtml(s.rr_ratio)}</strong></div>
             </div>
           `;
