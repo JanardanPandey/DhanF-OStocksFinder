@@ -71,7 +71,10 @@ async def fetch_and_save_nifty50_candles() -> Dict[str, Any]:
             from Angleone.client import angel_client
 
             def _fetch_ao() -> List[Dict[str, Any]]:
-                sc = angel_client._get_client()
+                angel_client.login()
+                sc = angel_client._smart
+                if sc is None:
+                    return []
                 frm = (now_ist - datetime.timedelta(days=5)).strftime("%Y-%m-%d 09:15")
                 to = now_ist.strftime("%Y-%m-%d 15:30")
                 res = sc.getCandleData({
