@@ -2645,7 +2645,7 @@
   async function loadSectorPulseRadar(explicitDate = null) {
     const qs = new URLSearchParams();
     if (explicitDate) qs.set('trade_date', explicitDate);
-    const data = await fetchJson(`/api/sector-pulse/radar?${qs.toString()}`);
+    const data = await api(`/api/sector-pulse/radar?${qs.toString()}`);
     renderSectorPulse(data);
   }
 
