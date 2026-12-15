@@ -398,6 +398,8 @@ def identify_candle_pattern(bar: pd.Series, prev_bar: pd.Series | None = None) -
         return f"Bearish Rejection Wick [{upper_wick_pct}%]"
     elif lower_wick_pct >= 28.0:
         return f"Bullish Rejection Wick [{lower_wick_pct}%]"
+    elif body_pct >= 68.0 and ((is_green and upper_wick_pct <= 18.0) or (is_red and lower_wick_pct <= 18.0)):
+        return "🔥 Bullish Strong Marubozu" if is_green else "🔥 Bearish Strong Marubozu"
     elif body_pct >= 60.0:
         return "Bullish Displacement" if is_green else "Bearish Displacement"
     return "Institutional Rejection"

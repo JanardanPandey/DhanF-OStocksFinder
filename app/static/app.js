@@ -2643,6 +2643,8 @@
                       <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
                         <strong>${escapeHtml(s.symbol)}</strong>
                         <span class="sector-pill">${escapeHtml(s.sector)}</span>
+                        ${(s.candle_pattern === 'PIN_BAR_REJECTION' || s.candle_pattern === 'STRONG_MARUBOZU') ? `<span class="badge tag-long" style="font-size:0.62rem;">🔥 ${escapeHtml(s.candle_pattern.replace('_', ' '))}</span>` : ''}
+                        ${s.exhaustion_spike ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Spike ${s.bar_rvol}x</span>` : ''}
                         ${s.high_gap ? '<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.64rem;">⚠️ High Gap</span>' : ''}
                       </div>
                       <div class="muted" style="font-size:0.7rem;">Sector ${s.sector_avg_pct >= 0 ? '+' : ''}${s.sector_avg_pct}% (${s.sector_bullish_pct}% Bull)</div>

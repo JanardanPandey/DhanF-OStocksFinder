@@ -199,9 +199,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         r1 = 2.0 * pp - float(prev_day["low"])
         s2 = pp - (float(prev_day["high"]) - float(prev_day["low"]))
 
-        # Multi-day Consolidation Box (3 to 5 days prior): pick tightest 3D/4D/5D box
+        # Multi-day Consolidation Box (2 to 5 days prior): pick tightest 2D-5D box
         best_box = None
-        for win in (3, 4, 5):
+        for win in (2, 3, 4, 5):
             if len(prior) < win:
                 continue
             sub = prior.tail(win)
@@ -511,6 +511,43 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         if is_high_gap:
             score -= 25
             reasons.append(f"⚠️ High Gap ({st['gap_pct']:+.2f}%)")
+
+        # 5m Candle Pattern & Exhaustion Spike Check (55-session backtest rules)
+        g_df = st["grp_df"]
+        last_b = g_df.iloc[-1]
+        prev_b = g_df.iloc[-2] if len(g_df) >= 2 else last_b
+        bo_o, bo_h, bo_l, bo_c = float(last_b["open"]), float(last_b["high"]), float(last_b["low"]), float(last_b["close"])
+        bo_rng = max(1e-6, bo_h - bo_l)
+        bo_body_pct = abs(bo_c - bo_o) / bo_rng
+        bo_up_wick = (bo_h - max(bo_o, bo_c)) / bo_rng
+        bo_lo_wick = (min(bo_o, bo_c) - bo_l) / bo_rng
+        rej_w = bo_lo_wick if cand_dir == "LONG" else bo_up_wick
+        opp_w = bo_up_wick if cand_dir == "LONG" else bo_lo_wick
+        if rej_w >= 0.50 and bo_body_pct <= 0.35:
+            candle_pat = "PIN_BAR_REJECTION"
+        elif bo_body_pct >= 0.68 and opp_w <= 0.18:
+            candle_pat = "STRONG_MARUBOZU"
+        elif (
+            (cand_dir == "LONG" and bo_c > bo_o and float(prev_b["close"]) < float(prev_b["open"]) and bo_c >= float(prev_b["open"]) and bo_o <= float(prev_b["close"]))
+            or (cand_dir == "SHORT" and bo_c < bo_o and float(prev_b["close"]) > float(prev_b["open"]) and bo_c <= float(prev_b["open"]) and bo_o >= float(prev_b["close"]))
+        ) and bo_body_pct >= 0.45:
+            candle_pat = "ENGULFING"
+        elif opp_w >= 0.40:
+            candle_pat = "WICKY_WEAK"
+        else:
+            candle_pat = "STANDARD_CLOSE"
+
+        avg_bar_vol = float(g_df["volume"].iloc[:12].mean()) or 1.0
+        bar_rvol = round(float(last_b["volume"]) / avg_bar_vol, 2)
+        exhaustion_spike = bar_rvol >= 1.8
+
+        if candle_pat in ("PIN_BAR_REJECTION", "STRONG_MARUBOZU"):
+            score += 8
+            reasons.append(f"🔥 {candle_pat.replace('_', ' ').title()}")
+        if exhaustion_spike:
+            score -= 10
+            reasons.append(f"⚠️ Exhaustion Bar Spike ({bar_rvol}x)")
+
         score = max(0, min(100, score))
         rupee_move = round(st["ltp"] - st["prev_close"], 2)
 
@@ -524,6 +561,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "rupee_move": rupee_move,
             "gap_pct": st["gap_pct"],
             "high_gap": is_high_gap,
+            "candle_pattern": candle_pat,
+            "bar_rvol": bar_rvol,
+            "exhaustion_spike": exhaustion_spike,
             "rvol": st["rvol"],
             "vwap": st["vwap"],
             "above_vwap": st["above_vwap"],
