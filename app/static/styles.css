@@ -1411,7 +1411,7 @@ dialog.quick-token-dialog {
   }
 }
 .tf-dial-card {
-  background: linear-gradient(145deg, rgba(24, 32, 48, 0.95), rgba(14, 19, 30, 0.95));
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.9rem;
@@ -1443,12 +1443,12 @@ dialog.quick-token-dialog {
   bottom: 0;
   width: 3px;
   height: 62px;
-  background: #f8fafc;
+  background: var(--text);
   border-radius: 2px;
   transform-origin: bottom center;
   transform: translateX(-50%) rotate(0deg);
   transition: transform 0.5s ease;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 8px rgba(148, 163, 184, 0.45);
 }
 .tf-dial-center {
   position: absolute;
@@ -1457,13 +1457,13 @@ dialog.quick-token-dialog {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #f8fafc;
+  background: var(--text);
   transform: translateX(-50%);
 }
 
 .tf-boost-card {
-  background: rgba(24, 32, 48, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.7rem 0.85rem;
   margin-bottom: 0.6rem;
@@ -1518,7 +1518,7 @@ dialog.quick-token-dialog {
 
 /* OrderBlock.com Market X-Ray + Liquidity Board + Popup Inspector */
 .ob-xray-card {
-  background: rgba(14, 19, 30, 0.9);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.85rem 1rem;
@@ -1582,8 +1582,8 @@ dialog.quick-token-dialog {
   gap: 0.5rem;
   padding: 0.58rem 0.7rem;
   border-radius: 8px;
-  background: rgba(24, 32, 48, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   margin-bottom: 0.45rem;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
@@ -1595,8 +1595,8 @@ dialog.quick-token-dialog {
 }
 
 .ob-inspector {
-  background: linear-gradient(160deg, rgba(22, 30, 46, 0.96), rgba(12, 17, 27, 0.98));
-  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: var(--surface-2);
+  border: 1px solid var(--warn);
   border-radius: 12px;
   padding: 1rem;
   position: sticky;
@@ -1609,8 +1609,8 @@ dialog.quick-token-dialog {
   margin: 0.75rem 0;
 }
 .ob-kv {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.5rem 0.65rem;
 }
@@ -1623,8 +1623,8 @@ dialog.quick-token-dialog {
   font-size: 0.92rem;
 }
 .ob-ladder {
-  background: rgba(11, 15, 23, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.65rem 0.75rem;
   margin: 0.75rem 0;
@@ -1656,7 +1656,7 @@ dialog.quick-token-dialog {
 }
 
 .tf-sector-card {
-  background: rgba(14, 19, 30, 0.9);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.85rem 1rem;
@@ -1669,8 +1669,8 @@ dialog.quick-token-dialog {
   margin-top: 0.6rem;
 }
 .tf-sector-chip {
-  background: rgba(24, 32, 48, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 9px;
   padding: 0.55rem 0.7rem;
   cursor: pointer;
@@ -1709,8 +1709,8 @@ dialog.quick-token-dialog {
   gap: 0.5rem;
   padding: 0.55rem 0.7rem;
   border-radius: 8px;
-  background: rgba(24, 32, 48, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--surface);
+  border: 1px solid var(--border);
   margin-bottom: 0.45rem;
   cursor: pointer;
   transition: border-color 0.15s ease;
@@ -2007,7 +2007,7 @@ dialog.quick-token-dialog {
   }
 }
 .ob-xray-vert {
-  background: rgba(11, 15, 23, 0.92);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.5rem;
