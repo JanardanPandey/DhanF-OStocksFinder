@@ -263,6 +263,36 @@ class Database:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (symbol, trade_date)
                 );
+
+                CREATE TABLE IF NOT EXISTS sector_trend_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    nifty_ltp REAL NOT NULL DEFAULT 0.0,
+                    nifty_ema20 REAL NOT NULL DEFAULT 0.0,
+                    nifty_ema50 REAL NOT NULL DEFAULT 0.0,
+                    nifty_vwap REAL NOT NULL DEFAULT 0.0,
+                    nifty_regime TEXT NOT NULL DEFAULT 'SIDEWAYS',
+                    sector TEXT NOT NULL,
+                    sector_pct REAL NOT NULL DEFAULT 0.0,
+                    sector_vs_nifty REAL NOT NULL DEFAULT 0.0,
+                    sector_direction TEXT NOT NULL DEFAULT 'NEUTRAL',
+                    leaders_json TEXT NOT NULL DEFAULT '[]',
+                    PRIMARY KEY (ts, sector)
+                );
+
+                CREATE TABLE IF NOT EXISTS market_breadth_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    nifty_ltp REAL NOT NULL DEFAULT 0.0,
+                    nifty_regime TEXT NOT NULL DEFAULT 'SIDEWAYS',
+                    top10_gainers_json TEXT NOT NULL DEFAULT '[]',
+                    top10_losers_json TEXT NOT NULL DEFAULT '[]',
+                    abv_vwap_pct REAL NOT NULL DEFAULT 50.0,
+                    green_open_pct REAL NOT NULL DEFAULT 50.0,
+                    PRIMARY KEY (ts)
+                );
                 """
             )
             try:

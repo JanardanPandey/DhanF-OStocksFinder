@@ -173,6 +173,25 @@ async def _auto_retrain_loop() -> None:
         await asyncio.sleep(900)
 
 
+async def _market_snapshot_recorder_loop() -> None:
+    """Records 15-minute Nifty50, Sector trends, Top-10 Gainers/Losers, and Option Chain snapshots on trading days."""
+    await asyncio.sleep(20)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    last_bucket = ""
+    while True:
+        try:
+            now_ist = datetime.datetime.now(tz_ist)
+            if is_market_hours(now_ist, start_hhmm=915, end_hhmm=1530):
+                bucket = f"{now_ist.date().isoformat()}_{now_ist.hour:02d}_{(now_ist.minute // 15) * 15:02d}"
+                if bucket != last_bucket:
+                    from app.market_recorder import record_15m_market_snapshot
+                    await record_15m_market_snapshot()
+                    last_bucket = bucket
+        except Exception as exc:
+            log_app_error("market_recorder", "15m market/sector/option snapshot loop", exc)
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await dhan_client.sync_fno_universe(force=False)
@@ -185,6 +204,7 @@ async def lifespan(_app: FastAPI):
     mtm_task = asyncio.create_task(_mtm_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
     retrain_task = asyncio.create_task(_auto_retrain_loop())
+    recorder_task = asyncio.create_task(_market_snapshot_recorder_loop())
     try:
         yield
     finally:
@@ -192,6 +212,7 @@ async def lifespan(_app: FastAPI):
         mtm_task.cancel()
         prewarm_task.cancel()
         retrain_task.cancel()
+        recorder_task.cancel()
         await dhan_feed.stop()
 
 
@@ -216,6 +237,15 @@ async def get_errors_today(date: str | None = None) -> dict[str, Any]:
         "count": len(errors),
         "errors": errors,
     }
+
+
+@app.get("/api/market/snapshots")
+async def get_market_snapshots(trade_date: str | None = None) -> dict[str, Any]:
+    d = trade_date or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
+    with db.connect() as conn:
+        breadth_rows = [dict(r) for r in conn.execute("SELECT * FROM market_breadth_snapshots WHERE trade_date=? ORDER BY ts DESC", (d,)).fetchall()]
+        sector_rows = [dict(r) for r in conn.execute("SELECT * FROM sector_trend_snapshots WHERE trade_date=? ORDER BY ts DESC, sector_pct DESC", (d,)).fetchall()]
+    return {"ok": True, "trade_date": d, "breadth_snapshots": breadth_rows, "sector_snapshots": sector_rows}
 
 
 @app.get("/")

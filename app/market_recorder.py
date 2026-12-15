@@ -1,0 +1,229 @@
+"""15-Minute Market, Nifty 50, Sector Trend & Option Chain Snapshot Recorder."""
+from __future__ import annotations
+
+import asyncio
+import datetime
+import json
+from collections import defaultdict
+from typing import Any, Dict, List
+
+import httpx
+import pandas as pd
+
+from app.database import db
+from app.dhan_client import dhan_client
+from app.error_logger import log_app_error
+from app.tradefinder_orderblock_engine import _SECTOR_MAP
+
+TZ_IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+
+
+async def fetch_and_save_nifty50_candles() -> Dict[str, Any]:
+    """Fetch NIFTY 50 5m candles via Dhan (IDX_I: 13) with AngelOne (NSE: 99926000) fallback."""
+    now_ist = datetime.datetime.now(TZ_IST)
+    to_date = now_ist.date().isoformat()
+    from_date = (now_ist.date() - datetime.timedelta(days=5)).isoformat()
+    bars: List[Dict[str, Any]] = []
+    source = "none"
+
+    auth = await dhan_client.check_auth()
+    if auth.get("connected"):
+        try:
+            headers = {
+                "access-token": dhan_client.access_token,
+                "client-id": dhan_client.client_id,
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "securityId": "13",
+                "exchangeSegment": "IDX_I",
+                "instrument": "INDEX",
+                "interval": "5",
+                "fromDate": from_date,
+                "toDate": to_date,
+            }
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                r = await client.post("https://api.dhan.co/v2/charts/intraday", headers=headers, json=payload)
+            if r.status_code == 200:
+                raw = r.json()
+                ts_arr = raw.get("timestamp") or []
+                o_arr = raw.get("open") or []
+                h_arr = raw.get("high") or []
+                l_arr = raw.get("low") or []
+                c_arr = raw.get("close") or []
+                v_arr = raw.get("volume") or [0] * len(ts_arr)
+                for i in range(len(ts_arr)):
+                    bars.append({
+                        "ts": int(ts_arr[i]),
+                        "open": float(o_arr[i]),
+                        "high": float(h_arr[i]),
+                        "low": float(l_arr[i]),
+                        "close": float(c_arr[i]),
+                        "volume": float(v_arr[i] if i < len(v_arr) else 0.0),
+                        "oi": 0.0,
+                    })
+                source = "dhan_idx"
+        except Exception as exc:
+            log_app_error("market_recorder", "Dhan NIFTY50 5m fetch", exc)
+
+    if not bars:
+        try:
+            from Angleone.client import angel_client
+
+            def _fetch_ao() -> List[Dict[str, Any]]:
+                sc = angel_client._get_client()
+                frm = (now_ist - datetime.timedelta(days=5)).strftime("%Y-%m-%d 09:15")
+                to = now_ist.strftime("%Y-%m-%d 15:30")
+                res = sc.getCandleData({
+                    "exchange": "NSE",
+                    "symboltoken": "99926000",
+                    "interval": "FIVE_MINUTE",
+                    "fromdate": frm,
+                    "todate": to,
+                })
+                out_bars = []
+                for row in res.get("data") or []:
+                    dt = datetime.datetime.fromisoformat(str(row[0]))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=TZ_IST)
+                    out_bars.append({
+                        "ts": int(dt.timestamp()),
+                        "open": float(row[1]),
+                        "high": float(row[2]),
+                        "low": float(row[3]),
+                        "close": float(row[4]),
+                        "volume": float(row[5] or 0.0),
+                        "oi": 0.0,
+                    })
+                return out_bars
+
+            bars = await asyncio.wait_for(asyncio.to_thread(_fetch_ao), timeout=12.0)
+            if bars:
+                source = "angel_idx"
+        except Exception as exc:
+            log_app_error("market_recorder", "AngelOne NIFTY50 5m fallback", exc)
+
+    if bars:
+        db.save_candles("NIFTY50", "5m", bars)
+    return {"ok": bool(bars), "source": source, "bars": len(bars)}
+
+
+def _compute_nifty_regime() -> Dict[str, Any]:
+    bars = db.load_candles("NIFTY50", "5m", 150)
+    if len(bars) < 20:
+        return {"nifty_ltp": 0.0, "nifty_ema20": 0.0, "nifty_ema50": 0.0, "nifty_vwap": 0.0, "nifty_regime": "SIDEWAYS"}
+    df = pd.DataFrame(bars)
+    ema20 = float(df["close"].ewm(span=20, adjust=False).mean().iloc[-1])
+    ema50 = float(df["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+    ltp = float(df["close"].iloc[-1])
+    today_str = datetime.datetime.now(TZ_IST).date().isoformat()
+    dt_ist = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(TZ_IST)
+    today_df = df[dt_ist.dt.strftime("%Y-%m-%d") == today_str]
+    if not today_df.empty:
+        tp = (today_df["high"] + today_df["low"] + today_df["close"]) / 3.0
+        vwap = float((tp * today_df["volume"]).sum() / max(1.0, float(today_df["volume"].sum())))
+        if vwap <= 0:
+            vwap = float(tp.mean())
+    else:
+        vwap = ltp
+    if ltp > ema20 and ema20 > ema50 and ltp >= vwap:
+        regime = "BULLISH"
+    elif ltp < ema20 and ema20 < ema50 and ltp <= vwap:
+        regime = "BEARISH"
+    else:
+        regime = "SIDEWAYS"
+    return {
+        "nifty_ltp": round(ltp, 2),
+        "nifty_ema20": round(ema20, 2),
+        "nifty_ema50": round(ema50, 2),
+        "nifty_vwap": round(vwap, 2),
+        "nifty_regime": regime,
+    }
+
+
+async def record_15m_market_snapshot() -> Dict[str, Any]:
+    """Record Nifty50, Sector trends, Top-10 Gainers/Losers, and Option Chain snapshots."""
+    await fetch_and_save_nifty50_candles()
+    now_ist = datetime.datetime.now(TZ_IST)
+    trade_date = now_ist.date().isoformat()
+    bucket_min = (now_ist.minute // 15) * 15
+    snap_dt = now_ist.replace(minute=bucket_min, second=0, microsecond=0)
+    snap_ts = int(snap_dt.timestamp())
+    hhmm = snap_dt.strftime("%H:%M")
+
+    nifty = await asyncio.to_thread(_compute_nifty_regime)
+    momentum = db.get_live_momentum(limit=250)
+    if not momentum:
+        return {"ok": False, "reason": "no_live_momentum"}
+
+    sector_moves: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    abv_vwap = 0
+    green_open = 0
+    valid = []
+    for m in momentum:
+        sym = str(m.get("symbol") or "").upper()
+        chg = float(m.get("change_pct") or 0.0)
+        ltp = float(m.get("ltp") or 0.0)
+        vwap = float(m.get("vwap") or 0.0)
+        if ltp <= 0:
+            continue
+        valid.append({"symbol": sym, "ltp": ltp, "change_pct": round(chg, 2), "r_factor": float(m.get("r_factor") or 0.0)})
+        if vwap > 0 and ltp >= vwap:
+            abv_vwap += 1
+        if chg > 0:
+            green_open += 1
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        sector_moves[sec].append({"symbol": sym, "change_pct": round(chg, 2), "r_factor": float(m.get("r_factor") or 0.0)})
+
+    sorted_v = sorted(valid, key=lambda x: x["change_pct"], reverse=True)
+    top10_gainers = sorted_v[:10]
+    top10_losers = sorted(valid, key=lambda x: x["change_pct"])[:10]
+    n_tot = max(1, len(valid))
+    abv_pct = round(abv_vwap / n_tot * 100.0, 1)
+    green_pct = round(green_open / n_tot * 100.0, 1)
+
+    with db.connect() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO market_breadth_snapshots
+            (trade_date, ts, hhmm, nifty_ltp, nifty_regime, top10_gainers_json, top10_losers_json, abv_vwap_pct, green_open_pct)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                trade_date, snap_ts, hhmm, nifty["nifty_ltp"], nifty["nifty_regime"],
+                json.dumps(top10_gainers), json.dumps(top10_losers), abv_pct, green_pct,
+            ),
+        )
+        for sec, items in sector_moves.items():
+            avg_sec = round(sum(i["change_pct"] for i in items) / max(1, len(items)), 2)
+            sec_dir = "BULLISH" if avg_sec >= 0.35 else ("BEARISH" if avg_sec <= -0.35 else "NEUTRAL")
+            leaders = sorted(items, key=lambda x: abs(x["change_pct"]), reverse=True)[:5]
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sector_trend_snapshots
+                (trade_date, ts, hhmm, nifty_ltp, nifty_ema20, nifty_ema50, nifty_vwap, nifty_regime, sector, sector_pct, sector_vs_nifty, sector_direction, leaders_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    trade_date, snap_ts, hhmm, nifty["nifty_ltp"], nifty["nifty_ema20"],
+                    nifty["nifty_ema50"], nifty["nifty_vwap"], nifty["nifty_regime"],
+                    sec, avg_sec, avg_sec, sec_dir, json.dumps(leaders),
+                ),
+            )
+        conn.commit()
+
+    # Also record live Option Chain snapshots for Top 5 Gainers & Top 5 Losers (for future option backtests)
+    oc_saved = 0
+    for row in (top10_gainers[:5] + top10_losers[:5]):
+        try:
+            direction = "LONG" if row["change_pct"] >= 0 else "SHORT"
+            oc = await dhan_client.get_option_chain(
+                row["symbol"], row["ltp"], row["ltp"], row["change_pct"], direction, lot_size=1
+            )
+            if oc and oc.get("available"):
+                oc_saved += 1
+        except Exception:
+            pass
+        await asyncio.sleep(0.25)
+
+    return {"ok": True, "hhmm": hhmm, "sectors": len(sector_moves), "oc_saved": oc_saved, "nifty_regime": nifty["nifty_regime"]}
