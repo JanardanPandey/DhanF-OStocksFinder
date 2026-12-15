@@ -2468,7 +2468,83 @@
       const c = document.getElementById(`sp-mini-c-${idx}`);
       const color = sec.avg_pct >= 0 ? '#22c55e' : '#ef4444';
       _drawSingleLineChart(c, ts, secMap[sec.sector], color, nifty, false);
+      c?.closest('.sp-mini-chart-card')?.addEventListener('click', () => openSectorDrawer(sec));
     });
+  }
+
+  function openSectorDrawer(sec) {
+    const dlg = document.getElementById('sp-sector-drawer');
+    const titleEl = document.getElementById('sp-drawer-title');
+    const metaEl = document.getElementById('sp-drawer-meta');
+    const bodyEl = document.getElementById('sp-drawer-body');
+    if (!dlg || !sec) return;
+
+    if (titleEl) titleEl.textContent = `🏭 ${sec.sector} — All Stocks (${sec.total})`;
+    if (metaEl) {
+      metaEl.innerHTML = `${sec.bullish_pct}% Bullish · Avg <strong>${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%</strong> · vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong> · ▲ ${sec.advances} Adv / ▼ ${sec.declines} Dec`;
+    }
+    const stocks = sec.stocks || [];
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Stock</th>
+              <th>LTP &amp; % Chg</th>
+              <th>Gap / RVOL</th>
+              <th>Box &amp; Vol</th>
+              <th>VWAP / R1 / S2</th>
+              <th>OI Buildup</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${stocks.map((st, idx) => {
+              const isPos = st.change_pct >= 0;
+              return `
+                <tr class="sp-dr-row" data-idx="${idx}" style="cursor:pointer;">
+                  <td><strong>${escapeHtml(st.symbol)}</strong></td>
+                  <td>
+                    <div><strong>₹${Number(st.ltp).toLocaleString('en-IN')}</strong></div>
+                    <div style="color:${isPos ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;font-size:0.75rem;">${isPos ? '+' : ''}${st.change_pct}%</div>
+                  </td>
+                  <td style="font-size:0.75rem;">
+                    <div>Gap: ${st.gap_pct >= 0 ? '+' : ''}${st.gap_pct}%</div>
+                    <div class="muted">RVOL: ${st.rvol}x</div>
+                  </td>
+                  <td style="font-size:0.74rem;">
+                    <div><span class="badge">${st.box_days}D ${escapeHtml(st.range_status)}</span></div>
+                    <div class="muted">₹${st.box_lo}–₹${st.box_hi} (${st.range_vol_ratio}x)</div>
+                  </td>
+                  <td style="font-size:0.74rem;">
+                    <div>${st.above_vwap ? '✅ > VWAP' : '🔻 < VWAP'} (₹${st.vwap})</div>
+                    <div class="muted">R1 ₹${st.r1} · S2 ₹${st.s2}</div>
+                  </td>
+                  <td style="font-size:0.74rem;">
+                    <div><strong>${escapeHtml((st.fut_buildup || 'NEUTRAL').replace('_', ' '))}</strong></div>
+                    <div class="muted">${st.oi_change_pct >= 0 ? '+' : ''}${st.oi_change_pct}% OI</div>
+                  </td>
+                  <td>
+                    <div style="display:flex;gap:0.25rem;">
+                      <button type="button" class="btn btn-sm sp-dr-ch" title="Chart">📊</button>
+                      <button type="button" class="btn btn-sm sp-dr-oc" title="Option Chain">⛓️</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+      bodyEl.querySelectorAll('.sp-dr-row').forEach((tr) => {
+        const st = stocks[Number(tr.getAttribute('data-idx'))];
+        tr.querySelector('.sp-dr-ch')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(st.symbol, '5m', null); });
+        tr.querySelector('.sp-dr-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(st.symbol); });
+        tr.addEventListener('click', () => openChartModal(st.symbol, '5m', null));
+      });
+    }
+    document.getElementById('sp-drawer-close')?.addEventListener('click', () => dlg.close(), { once: true });
+    dlg.showModal();
   }
 
   function renderSectorPulse(data) {
@@ -2610,44 +2686,33 @@
       }
     }
 
-    // Sector Cards Grid (Sorted Top-to-Down, all stocks visible at once with full width & length)
+    // Sector Cards Grid (Sorted Top-to-Down, click card to open right-side stock drawer)
     const grid = document.getElementById('sp-sectors-grid');
     if (grid) {
       const secs = data.sectors || [];
-      grid.innerHTML = secs.map((sec) => {
+      grid.innerHTML = secs.map((sec, idx) => {
         const isBull = sec.direction === 'BULLISH';
         const isBear = sec.direction === 'BEARISH';
         const dirCls = isBull ? 'tag-long' : isBear ? 'tag-short' : '';
         return `
-          <div class="sp-sector-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem;">
-              <div style="display:flex;align-items:center;gap:0.5rem;">
-                <strong style="font-size:0.95rem;">${escapeHtml(sec.sector)}</strong>
-                <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
-              </div>
-              <span style="font-size:0.78rem;">
-                <span style="color:var(--bull-text);font-weight:700;">▲ ${sec.advances} Adv</span> ·
-                <span style="color:var(--bear-text);font-weight:700;">▼ ${sec.declines} Dec</span> ·
-                vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong> · ${sec.total} Stocks
-              </span>
+          <div class="sp-sector-card" data-sec-idx="${idx}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
+              <strong style="font-size:0.95rem;">${escapeHtml(sec.sector)}</strong>
+              <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
             </div>
             <div class="sp-sector-bar"><div style="width:${sec.bullish_pct}%;"></div></div>
-            <div class="sp-drawer">
-              ${(sec.stocks || []).map((st) => `
-                <div class="sp-drawer-row" data-sym="${escapeHtml(st.symbol)}">
-                  <div><strong>${escapeHtml(st.symbol)}</strong></div>
-                  <div style="text-align:right;white-space:nowrap;">
-                    <span style="color:${st.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;">${st.change_pct >= 0 ? '+' : ''}${st.change_pct}%</span>
-                    <span class="muted"> · ₹${st.ltp} · ${st.rvol}x</span>
-                  </div>
-                </div>
-              `).join('')}
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;">
+              <span><span style="color:var(--bull-text);font-weight:700;">▲ ${sec.advances}</span> · <span style="color:var(--bear-text);font-weight:700;">▼ ${sec.declines}</span> · vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong></span>
+              <span class="muted" style="font-weight:600;">${sec.total} stocks →</span>
             </div>
           </div>
         `;
       }).join('');
-      grid.querySelectorAll('.sp-drawer-row').forEach((row) => {
-        row.addEventListener('click', () => openChartModal(row.getAttribute('data-sym'), '5m', null));
+      grid.querySelectorAll('.sp-sector-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          const sec = secs[Number(card.getAttribute('data-sec-idx'))];
+          openSectorDrawer(sec);
+        });
       });
     }
   }

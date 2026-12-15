@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector4" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector5" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector4" defer></script>
+  <script src="/static/app.js?v=20261216_sector5" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -859,15 +859,27 @@
             <div id="sp-top10-wrap" class="sp-top5-wrap"></div>
           </div>
 
-          <!-- Sector Sentiment Cards Grid (Sorted Top-to-Down, All Stocks Visible) -->
+          <!-- Sector Sentiment Cards Grid (Sorted Top-to-Down, Click any Sector for Side Drawer) -->
           <div style="margin-top:1.25rem;">
-            <h3 style="margin:0 0 0.6rem 0;font-size:0.98rem;">🏭 Sector Sentiments (Sorted Top-to-Down · Full Stock View)</h3>
+            <h3 style="margin:0 0 0.6rem 0;font-size:0.98rem;">🏭 Sector Sentiments (Sorted Top-to-Down · Click any Sector for Stock Details)</h3>
             <div id="sp-sectors-grid" class="sp-sectors-grid"></div>
           </div>
         </div>
       </section>
     </div>
   </main>
+
+  <!-- RIGHT-SIDE DRAWER: SECTOR CONSTITUENT STOCKS & DETAILS -->
+  <dialog id="sp-sector-drawer" class="sp-side-drawer" aria-labelledby="sp-drawer-title" closedby="any">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;border-bottom:1px solid var(--border);padding-bottom:0.75rem;margin-bottom:0.85rem;">
+      <div>
+        <h2 id="sp-drawer-title" style="margin:0;font-size:1.15rem;">Sector Stocks</h2>
+        <p id="sp-drawer-meta" class="muted" style="margin:0.2rem 0 0 0;font-size:0.8rem;"></p>
+      </div>
+      <button type="button" id="sp-drawer-close" class="btn-icon" aria-label="Close sector drawer">✕</button>
+    </div>
+    <div id="sp-drawer-body"></div>
+  </dialog>
 
   <!-- NATIVE FULL-SCREEN MODAL: INTERACTIVE CHART & SETUP CONFLUENCE -->
   <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-symbol-title" closedby="any">

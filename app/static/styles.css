@@ -2117,6 +2117,11 @@ dialog.quick-token-dialog {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.55rem 0.65rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.sp-mini-chart-card:hover {
+  border-color: var(--accent);
 }
 .sp-mini-chart-card canvas {
   width: 100%;
@@ -2124,19 +2129,24 @@ dialog.quick-token-dialog {
   display: block;
 }
 .sp-sectors-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.75rem;
 }
 .sp-sector-card {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 0.85rem 1rem;
+  padding: 0.8rem 0.9rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  width: 100%;
+  gap: 0.45rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.sp-sector-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
 }
 .sp-sector-bar {
   height: 8px;
@@ -2148,27 +2158,24 @@ dialog.quick-token-dialog {
   height: 100%;
   background: var(--bull);
 }
-.sp-drawer {
-  margin-top: 0.45rem;
-  border-top: 1px dashed var(--border);
-  padding-top: 0.55rem;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
-  gap: 0.4rem 0.75rem;
-  font-size: 0.76rem;
-}
-.sp-drawer-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 5px 8px;
-  border-radius: 6px;
+dialog.sp-side-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0 0 0 auto;
+  width: min(820px, 96vw);
+  height: 100vh;
+  max-height: 100vh;
+  border: none;
+  border-left: 1px solid var(--border);
   background: var(--surface);
-  border: 1px solid var(--border);
-  cursor: pointer;
+  color: var(--text);
+  padding: 1rem 1.2rem;
+  overflow-y: auto;
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.35);
 }
-.sp-drawer-row:hover {
-  border-color: var(--accent);
+dialog.sp-side-drawer::backdrop {
+  background: rgba(2, 6, 23, 0.55);
+  backdrop-filter: blur(2px);
 }
 .sp-top5-wrap {
   overflow-x: auto;
