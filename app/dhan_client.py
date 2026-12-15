@@ -331,12 +331,10 @@ class DhanClient:
 
         # AngelOne SmartAPI TOTP Auto-Login Fallback ONLY when Dhan is disconnected/unavailable
         if not auth["connected"]:
-            now_mono = time.monotonic()
-            ao_cooldown_until = getattr(self, "_ao_cooldown_until", 0.0)
-            if now_mono >= ao_cooldown_until:
-                if not hasattr(self, "_ao_sem"):
-                    self._ao_sem = asyncio.Semaphore(1)
-                async with self._ao_sem:
+            if not hasattr(self, "_ao_sem"):
+                self._ao_sem = asyncio.Semaphore(1)
+            async with self._ao_sem:
+                if time.monotonic() >= getattr(self, "_ao_cooldown_until", 0.0):
                     try:
                         from Angleone.client import angel_client
 
@@ -345,7 +343,7 @@ class DhanClient:
                             asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
                             timeout=12.0,
                         )
-                        await asyncio.sleep(0.40)
+                        await asyncio.sleep(1.20)
                         if ao_df is not None and not ao_df.empty:
                             ao_df["oi"] = 0.0
                             db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
@@ -354,7 +352,7 @@ class DhanClient:
                         from app.error_logger import log_app_error
                         log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
                         if "access rate" in str(exc).lower() or "rate" in str(exc).lower():
-                            self._ao_cooldown_until = time.monotonic() + 15.0
+                            self._ao_cooldown_until = time.monotonic() + 45.0
 
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30
