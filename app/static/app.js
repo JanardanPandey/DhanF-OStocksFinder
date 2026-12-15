@@ -1779,7 +1779,7 @@
       if (dialLbl) {
         const tag = sentPct >= 65 ? 'STRONG BUY' : (sentPct >= 55 ? 'BUY' : (sentPct <= 35 ? 'STRONG SELL' : (sentPct <= 45 ? 'SELL' : 'NEUTRAL')));
         dialLbl.textContent = `${tag} (${sentPct.toFixed(0)}%)`;
-        dialLbl.style.color = sentPct >= 55 ? '#60a5fa' : (sentPct <= 45 ? 'var(--bear-text)' : '#94a3b8');
+        dialLbl.style.color = sentPct >= 55 ? 'var(--info-text)' : (sentPct <= 45 ? 'var(--bear-text)' : '#94a3b8');
       }
 
       const kpiPulse = document.getElementById('tf-kpi-pulse');
@@ -1818,7 +1818,7 @@
             <div class="tf-vbar-half-up">${isBull ? `<div class="tf-vbar-pill-up" style="height:${hPct}%"></div>` : ''}</div>
             <div class="tf-vbar-half-dn">${!isBull ? `<div class="tf-vbar-pill-dn" style="height:${hPct}%"></div>` : ''}</div>
           </div>
-          <div class="tf-vbar-lbl" style="color:${isBull ? '#60a5fa' : 'var(--bear-text)'};">${escapeHtml(sec.sector)}</div>
+          <div class="tf-vbar-lbl" style="color:${isBull ? 'var(--info-text)' : 'var(--bear-text)'};">${escapeHtml(sec.sector)}</div>
           <div class="tf-vbar-val">${sec.avg_move_pct >= 0 ? '+' : ''}${sec.avg_move_pct}%</div>
         `;
         col.addEventListener('click', () => {
