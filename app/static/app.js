@@ -160,12 +160,10 @@
       }
       if (tab.dataset.panel === 'panel-tradefinder') {
         loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
+        loadSectorPulseRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
       }
       if (tab.dataset.panel === 'panel-orderblock') {
         loadOrderBlockRadar(state.userSelectedObDate).catch((err) => toast(err.message));
-      }
-      if (tab.dataset.panel === 'panel-sector-pulse') {
-        loadSectorPulseRadar(state.userSelectedSpDate).catch((err) => toast(err.message));
       }
     }
 
@@ -3141,14 +3139,18 @@
     document.getElementById('tf-date-select')?.addEventListener('change', (e) => {
       state.userSelectedTfDate = e.target.value;
       loadTradeFinderRadar(e.target.value).catch((err) => toast(err.message));
+      loadSectorPulseRadar(e.target.value).catch((err) => toast(err.message));
     });
     document.getElementById('btn-refresh-tf')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-refresh-tf');
       btn.disabled = true;
       btn.textContent = 'Scanning...';
       try {
-        await loadTradeFinderRadar(state.userSelectedTfDate);
-        toast('TradeFinder R-Factor Top 10 updated');
+        await Promise.all([
+          loadTradeFinderRadar(state.userSelectedTfDate),
+          loadSectorPulseRadar(state.userSelectedTfDate),
+        ]);
+        toast('TradeFinder & Sector Pulse updated');
       } catch (err) {
         toast(err.message);
       } finally {
@@ -3177,26 +3179,6 @@
       } finally {
         btn.disabled = false;
         btn.textContent = 'Refresh OB';
-      }
-    });
-
-    // Sector Pulse Controls
-    document.getElementById('sp-date-select')?.addEventListener('change', (e) => {
-      state.userSelectedSpDate = e.target.value;
-      loadSectorPulseRadar(e.target.value).catch((err) => toast(err.message));
-    });
-    document.getElementById('sp-refresh-btn')?.addEventListener('click', async () => {
-      const btn = document.getElementById('sp-refresh-btn');
-      btn.disabled = true;
-      btn.textContent = 'Scanning...';
-      try {
-        await loadSectorPulseRadar(state.userSelectedSpDate);
-        toast('Sector Pulse & Top-5 updated');
-      } catch (err) {
-        toast(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '↻ Refresh Pulse';
       }
     });
   }
