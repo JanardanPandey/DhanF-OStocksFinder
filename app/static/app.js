@@ -3181,47 +3181,6 @@
         btn.textContent = 'Refresh OB';
       }
     });
-
-    // Sub-pills inside HTF Liquidity (All / Confirmed Reversals / Confirmed Breakouts)
-    document.querySelectorAll('#liq-subpills [data-liq-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const preset = btn.getAttribute('data-liq-preset') || 'ALL';
-        state.liqPreset = preset;
-        document.querySelectorAll('#liq-subpills [data-liq-preset]').forEach((b) => b.classList.remove('btn-primary'));
-        btn.classList.add('btn-primary');
-        const capEl = document.getElementById('liquidity-caption');
-        if (capEl) {
-          capEl.textContent = preset === 'CONFIRMED_REVERSALS'
-            ? '🔄 Confirmed HTF Reversals (Body ≥70% + VWAP + RVOL ≥1.0x | Trail SL to Cost @ +1R)'
-            : (preset === 'CONFIRMED_BREAKOUTS'
-              ? '🚀 Confirmed HTF Breakouts (Color + VWAP + Daily EMA20 + Body ≥55% + RVOL ≥1.0x)'
-              : '🎯 HTF Liquidity Radar (Daily & Weekly BSL / SSL)');
-        }
-        loadLiquidityRadar().catch((err) => toast(err.message));
-      });
-    });
-
-    // Sub-pills inside AI Confluence (All AI / Option Sniper / LVP / VWAPxPivot)
-    document.querySelectorAll('#ai-subpills [data-ai-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const preset = btn.getAttribute('data-ai-preset') || 'ALL';
-        const gradeEl = document.getElementById('ai-grade-filter');
-        if (gradeEl) gradeEl.value = preset;
-        document.querySelectorAll('#ai-subpills [data-ai-preset]').forEach((b) => b.classList.remove('btn-primary'));
-        btn.classList.add('btn-primary');
-        const captionEl = document.getElementById('ai-caption');
-        if (captionEl) {
-          const titles = {
-            ALL: '🤖 360° Institutional AI Confluence Command Center',
-            OPTION_BUYER_SNIPER: '🎯 Option Buyer Sniper (Pure ML ≥65% + Stacked / LVP)',
-            LVP: '📉 Lowest-Vol Pullback Strategy (09:30–10:30 Continuation)',
-            PIVOT_CROSS: '🔀 VWAP Crossing Pivot R2 / S2 / R4 / S4 (Exact Crossover Entries)',
-          };
-          captionEl.textContent = titles[preset] || titles.ALL;
-        }
-        loadAiConfluenceRadar().catch((err) => toast(err.message));
-      });
-    });
   }
 
   async function boot() {
