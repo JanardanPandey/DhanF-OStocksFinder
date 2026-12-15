@@ -1,5 +1,5 @@
 :root,
-[data-theme="light-grey-blue"] {
+html[data-theme="light-grey-blue"] {
   color-scheme: light;
   --bg: #eef2f6;
   --surface: #ffffff;
@@ -15,7 +15,7 @@
   --radius: 10px;
 }
 
-[data-theme="emerald-gold"] {
+html[data-theme="emerald-gold"] {
   color-scheme: light;
   --bg: #f0f7f4;
   --surface: #ffffff;
@@ -31,7 +31,7 @@
   --radius: 10px;
 }
 
-[data-theme="royal-navy"] {
+html[data-theme="royal-navy"] {
   color-scheme: dark;
   --bg: #0b1220;
   --surface: #131d31;
@@ -47,7 +47,7 @@
   --radius: 10px;
 }
 
-[data-theme="classic-dark"] {
+html[data-theme="classic-dark"] {
   color-scheme: dark;
   --bg: #0b0f17;
   --surface: #121824;

@@ -2778,6 +2778,19 @@
   }
 
   async function boot() {
+    // Theme selector (wired immediately before async API calls)
+    const themeSel = document.getElementById('theme-select');
+    const savedTheme = localStorage.getItem('smc_theme') || 'light-grey-blue';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+    if (themeSel) {
+      themeSel.value = savedTheme;
+      themeSel.addEventListener('change', () => {
+        const nextTheme = themeSel.value || 'light-grey-blue';
+        document.documentElement.setAttribute('data-theme', nextTheme);
+        localStorage.setItem('smc_theme', nextTheme);
+      });
+    }
+
     initTabs();
     initDialogs();
     initSortableTable('ideas-table', 'ideas-sort-status');
@@ -2817,19 +2830,6 @@
         // silent background check
       }
     }, 18000);
-
-    // Theme selector (persisted in localStorage, defaults to light-grey-blue)
-    const themeSel = document.getElementById('theme-select');
-    const savedTheme = localStorage.getItem('smc_theme') || 'light-grey-blue';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    if (themeSel) {
-      themeSel.value = savedTheme;
-      themeSel.addEventListener('change', () => {
-        const nextTheme = themeSel.value || 'light-grey-blue';
-        document.documentElement.setAttribute('data-theme', nextTheme);
-        localStorage.setItem('smc_theme', nextTheme);
-      });
-    }
 
     // Auto refresh MTM when positions exist
     setInterval(async () => {
