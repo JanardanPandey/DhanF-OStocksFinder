@@ -594,14 +594,14 @@ def scan_point_in_time_liquidity_setups(
         is_deep_gap_down = day_open < (pdl * 0.992)
         is_deep_gap_up = day_open > (pdh * 1.008)
 
-        # Candle-by-candle walk-forward evaluation from 09:15 AM
+        # Candle-by-candle walk-forward evaluation from 09:15 AM (including first 09:15 bar i=0)
         found_for_sym = False
-        for i in range(1, len(df5)):
+        for i in range(0, len(df5)):
             if found_for_sym:
                 break
 
             bar = df5.iloc[i]
-            prev_bar = df5.iloc[i - 1]
+            prev_bar = df5.iloc[i - 1] if i > 0 else bar
             has_next = (i + 1 < len(df5))
             next_bar = df5.iloc[i + 1] if has_next else None
             b_rng = max(0.05, float(bar["high"]) - float(bar["low"]))
@@ -614,6 +614,8 @@ def scan_point_in_time_liquidity_setups(
             def is_ssl_swept(lvl_val: float | None, tol: float = 1.0025) -> bool:
                 if not lvl_val:
                     return False
+                if i == 0:
+                    return bool(bar["open"] > lvl_val * tol and bar["low"] <= lvl_val * tol)
                 if bar["low"] <= lvl_val * tol and prev_bar["low"] > lvl_val * tol:
                     return True
                 if bar["low"] <= lvl_val * tol or prev_bar["low"] <= lvl_val * tol:
@@ -624,6 +626,8 @@ def scan_point_in_time_liquidity_setups(
             def is_bsl_swept(lvl_val: float | None, tol: float = 0.9975) -> bool:
                 if not lvl_val:
                     return False
+                if i == 0:
+                    return bool(bar["open"] < lvl_val * tol and bar["high"] >= lvl_val * tol)
                 if bar["high"] >= lvl_val * tol and prev_bar["high"] < lvl_val * tol:
                     return True
                 if bar["high"] >= lvl_val * tol or prev_bar["high"] >= lvl_val * tol:
@@ -646,11 +650,21 @@ def scan_point_in_time_liquidity_setups(
                 is_l = dir_str == "LONG"
                 color_ok = (ec > eo) if is_l else (ec < eo)
                 vwap_ok = (ec > evwap) if is_l else (ec < evwap)
+                rej_w = (min(eo, ec) - el) / erng if is_l else (eh - max(eo, ec)) / erng
+                opp_w = (eh - max(eo, ec)) / erng if is_l else (min(eo, ec) - el) / erng
+                is_pin_bar = bool(rej_w >= 0.50 and body_pct <= 35.0)
+                is_marubozu = bool(body_pct >= 68.0 and opp_w <= 0.18)
+                is_engulf = bool(
+                    (ec > eo and float(eprev["close"]) < float(eprev["open"]) and ec >= float(eprev["open"]) and eo <= float(eprev["close"]))
+                    if is_l
+                    else (ec < eo and float(eprev["close"]) > float(eprev["open"]) and ec <= float(eprev["open"]) and eo >= float(eprev["close"]))
+                ) if entry_idx > 0 else False
+                candle_pat_ok = bool(color_ok and (body_pct >= 70.0 or is_pin_bar or is_marubozu or (is_engulf and body_pct >= 45.0)))
                 p_vwap = float(eprev["vwap"])
                 vwap_reject = bool(vwap_ok and ((float(eprev["low"]) <= p_vwap or el <= evwap) if is_l else (float(eprev["high"]) >= p_vwap or eh >= evwap)))
                 oi_ok = bool((ai_dict or {}).get("oi_confirmed", True))
                 fut_b = str((ai_dict or {}).get("fut_buildup") or "NEUTRAL")
-                confirmed = bool(color_ok and body_pct >= 70.0 and vwap_ok and rvol_e >= 1.0 and oi_ok)
+                confirmed = bool(candle_pat_ok and vwap_ok and rvol_e >= 1.0 and oi_ok)
                 ema20 = float(lv_dict.get("daily_ema20") or 0.0)
                 ema_ok = ((ec > ema20) if is_l else (ec < ema20)) if ema20 > 0 else False
                 is_oi_sweep = "OI Sweep" in lvl_nm
@@ -674,9 +688,19 @@ def scan_point_in_time_liquidity_setups(
                 is_l = dir_str == "LONG"
                 color_ok = (ec > eo) if is_l else (ec < eo)
                 vwap_ok = (ec > evwap) if is_l else (ec < evwap)
+                rej_w = (min(eo, ec) - el) / erng if is_l else (eh - max(eo, ec)) / erng
+                opp_w = (eh - max(eo, ec)) / erng if is_l else (min(eo, ec) - el) / erng
+                is_pin_bar = bool(rej_w >= 0.50 and body_pct <= 35.0)
+                is_marubozu = bool(body_pct >= 68.0 and opp_w <= 0.18)
+                is_engulf = bool(
+                    (ec > eo and float(eprev["close"]) < float(eprev["open"]) and ec >= float(eprev["open"]) and eo <= float(eprev["close"]))
+                    if is_l
+                    else (ec < eo and float(eprev["close"]) > float(eprev["open"]) and ec <= float(eprev["open"]) and eo >= float(eprev["close"]))
+                ) if entry_idx > 0 else False
+                candle_pat_ok = bool(color_ok and (body_pct >= 55.0 or is_pin_bar or is_marubozu or (is_engulf and body_pct >= 45.0)))
                 ema20 = float(lv_dict.get("daily_ema20") or 0.0)
                 ema_ok = ((ec > ema20) if is_l else (ec < ema20)) if ema20 > 0 else True
-                candle_4pt = bool(color_ok and vwap_ok and ema_ok and body_pct >= 55.0 and rvol_e >= 1.0)
+                candle_4pt = bool(candle_pat_ok and vwap_ok and ema_ok and rvol_e >= 1.0)
                 confirmed = candle_4pt
                 is_max_acc = bool(candle_4pt and ai_sc >= 60)
                 metrics = f"Body {body_pct:.0f}% · RVOL {rvol_e:.1f}x · EMA20 {'✓' if ema_ok else '✗'}"
