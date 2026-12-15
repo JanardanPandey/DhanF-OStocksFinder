@@ -1596,7 +1596,7 @@ def _scan_ai_sniper_setups_impl(
     trade_date_str: str,
     min_score: int,
     min_ltp: float,
-    allow_gap_over_3pct: bool = False,
+    allow_gap_over_3pct: bool = True,
 ) -> list[dict[str, Any]]:
     import time
     from app.liquidity_engine import get_htf_liquidity_levels, identify_candle_pattern
