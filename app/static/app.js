@@ -2447,17 +2447,25 @@
 
     const gridEl = document.getElementById('sp-sector-charts-grid');
     if (!gridEl) return;
-    // Render mini-charts in the exact top-to-down sorted order of sectorsList
+    // Render mini-charts in the exact top-to-down sorted order of sectorsList (with horizontal bar & Adv/Dec/Count merged in)
     const orderedSecs = (sectorsList || []).filter((s) => secMap[s.sector]);
     gridEl.innerHTML = orderedSecs.map((sec, idx) => {
       const color = sec.avg_pct >= 0 ? '#22c55e' : '#ef4444';
+      const isBull = sec.direction === 'BULLISH';
+      const isBear = sec.direction === 'BEARISH';
+      const dirCls = isBull ? 'tag-long' : isBear ? 'tag-short' : '';
       return `
         <div class="sp-mini-chart-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;font-size:0.78rem;">
-            <strong style="color:${color};">${escapeHtml(sec.sector)}</strong>
-            <span><strong>${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%</strong> <span class="muted">(${sec.bullish_pct}% Bull)</span></span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3rem;font-size:0.8rem;">
+            <strong style="color:${color};font-size:0.86rem;">${escapeHtml(sec.sector)}</strong>
+            <span class="badge ${dirCls}" style="font-size:0.7rem;">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
           </div>
-          <canvas id="sp-mini-c-${idx}" width="320" height="110"></canvas>
+          <div class="sp-sector-bar" style="margin-bottom:0.3rem;"><div style="width:${sec.bullish_pct}%;"></div></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.7rem;margin-bottom:0.3rem;">
+            <span><span style="color:var(--bull-text);font-weight:700;">▲ ${sec.advances}</span> · <span style="color:var(--bear-text);font-weight:700;">▼ ${sec.declines}</span> · vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong></span>
+            <span class="muted" style="font-weight:600;">${sec.total} stocks →</span>
+          </div>
+          <canvas id="sp-mini-c-${idx}" width="320" height="105"></canvas>
         </div>
       `;
     }).join('');
@@ -2682,36 +2690,6 @@
           tr.addEventListener('click', () => openChartModal(s.symbol, '5m', chartSetup));
         });
       }
-    }
-
-    // Sector Cards Grid (Sorted Top-to-Down, click card to open right-side stock drawer)
-    const grid = document.getElementById('sp-sectors-grid');
-    if (grid) {
-      const secs = data.sectors || [];
-      grid.innerHTML = secs.map((sec, idx) => {
-        const isBull = sec.direction === 'BULLISH';
-        const isBear = sec.direction === 'BEARISH';
-        const dirCls = isBull ? 'tag-long' : isBear ? 'tag-short' : '';
-        return `
-          <div class="sp-sector-card" data-sec-idx="${idx}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">
-              <strong style="font-size:0.95rem;">${escapeHtml(sec.sector)}</strong>
-              <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
-            </div>
-            <div class="sp-sector-bar"><div style="width:${sec.bullish_pct}%;"></div></div>
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;">
-              <span><span style="color:var(--bull-text);font-weight:700;">▲ ${sec.advances}</span> · <span style="color:var(--bear-text);font-weight:700;">▼ ${sec.declines}</span> · vs Nifty <strong>${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</strong></span>
-              <span class="muted" style="font-weight:600;">${sec.total} stocks →</span>
-            </div>
-          </div>
-        `;
-      }).join('');
-      grid.querySelectorAll('.sp-sector-card').forEach((card) => {
-        card.addEventListener('click', () => {
-          const sec = secs[Number(card.getAttribute('data-sec-idx'))];
-          openSectorDrawer(sec);
-        });
-      });
     }
   }
 

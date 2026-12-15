@@ -123,9 +123,11 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "top5_setups": [],
         }
 
-    # Separate NIFTY50 if present vs F&O stocks
+    # Separate NIFTY50 if present vs all valid F&O stocks (unmapped sectors go to OTHERS)
+    from app.playbook_engine import is_valid_fno_symbol
     df_nifty = df_all[df_all["symbol"] == "NIFTY50"].copy()
-    df_stocks = df_all[df_all["symbol"].isin(_SECTOR_MAP.keys())].copy()
+    valid_syms = {str(s) for s in df_all["symbol"].unique() if s != "NIFTY50" and is_valid_fno_symbol(str(s))}
+    df_stocks = df_all[df_all["symbol"].isin(valid_syms)].copy()
 
     # Daily OHLCV per symbol for prior sessions
     daily_df = (
