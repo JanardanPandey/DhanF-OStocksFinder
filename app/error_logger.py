@@ -86,3 +86,21 @@ def read_errors_for_date(date_str: Optional[str] = None) -> List[Dict[str, Any]]
     except Exception:
         pass
     return out
+
+
+def write_daily_error_digest(date_str: Optional[str] = None) -> Path:
+    """Write a grouped evening error summary file in logs/evening_digest_YYYYMMDD.txt."""
+    from collections import Counter
+
+    if not date_str:
+        date_str = datetime.datetime.now(TZ_IST).date().isoformat()
+    errors = read_errors_for_date(date_str)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    digest_path = LOG_DIR / f"evening_digest_{date_str.replace('-', '')}.txt"
+    grp = Counter((e.get("component"), e.get("error_type"), str(e.get("purpose", "")).split(" for ")[0]) for e in errors)
+    lines = [f"=== Evening Error Digest ({date_str}) | Total={len(errors)} ==="]
+    for (comp, etype, purp), cnt in grp.most_common():
+        last = [e for e in errors if (e.get("component"), e.get("error_type"), str(e.get("purpose", "")).split(" for ")[0]) == (comp, etype, purp)][-1]
+        lines.append(f"[{cnt}x] {comp} | {etype} | purpose={last.get('purpose')} | last={last.get('timestamp_ist')} | msg={str(last.get('message', ''))[:200]}")
+    digest_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return digest_path

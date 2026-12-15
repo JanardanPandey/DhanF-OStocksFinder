@@ -1596,6 +1596,7 @@ def _scan_ai_sniper_setups_impl(
     trade_date_str: str,
     min_score: int,
     min_ltp: float,
+    allow_gap_over_3pct: bool = False,
 ) -> list[dict[str, Any]]:
     import time
     from app.liquidity_engine import get_htf_liquidity_levels, identify_candle_pattern
@@ -1885,7 +1886,8 @@ def _scan_ai_sniper_setups_impl(
                     lvp_ext_pdc = abs(pe - pdc_p) / pdc_p * 100.0 if pdc_p > 0 else 0.0
                     vol_expand_ok = float(bar["volume"]) >= pb_vol * 1.15
                     trig_lvp = ((c > pe and l > psl and c > cw and c > o) if lvp_bias == "LONG" else (c < pe and h < psl and c < cw and c < o))
-                    if trig_lvp and vol_expand_ok and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and lvp_ext_pdc < 3.0:
+                    pdc_ok_lvp = True if allow_gap_over_3pct else (lvp_ext_pdc < 3.0)
+                    if trig_lvp and vol_expand_ok and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and pdc_ok_lvp:
                         oi_block = (
                             (max_ce > 0 and pe < max_ce and (max_ce - pe) / pe < 0.004)
                             if lvp_bias == "LONG"
@@ -1967,7 +1969,7 @@ def _scan_ai_sniper_setups_impl(
             bar_rng_pct = (h - l) / max(0.01, o) * 100.0
             move_open_pct = abs(c - o0) / max(0.01, o0) * 100.0
             move_pdc_pct = (abs(c - pdc_p) / max(0.01, pdc_p) * 100.0) if pdc_p > 0 else 0.0
-            chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or move_pdc_pct >= 3.0)
+            chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or (not allow_gap_over_3pct and move_pdc_pct >= 3.0))
 
             cands: list[tuple[str, str, float | None, float | None]] = []
             if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):

@@ -17,7 +17,7 @@ from app.config import settings
 from app.database import db
 from app.dhan_client import dhan_client
 from app.dhan_websocket import dhan_feed
-from app.error_logger import log_app_error, read_errors_for_date
+from app.error_logger import log_app_error, read_errors_for_date, write_daily_error_digest
 from app.market_calendar import is_market_hours, is_nse_holiday, is_trading_day
 from app.paper_trader import paper_trader
 from app.playbook_engine import is_valid_fno_symbol
@@ -166,6 +166,7 @@ async def _auto_retrain_loop() -> None:
                 avail = await asyncio.to_thread(get_available_liquidity_dates)
                 if today_ist in avail:
                     await asyncio.to_thread(run_daily_pipeline, trade_date=today_ist, auto_retrain=True)
+                    await asyncio.to_thread(write_daily_error_digest, today_ist)
                     last_retrained_date = today_ist
         except Exception as exc:
             log_app_error("auto_retrain", "Post-market AI self-learning & LightGBM retrain", exc)
