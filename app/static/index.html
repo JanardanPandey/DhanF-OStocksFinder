@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204_ob_clean" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261215_theme" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261211_v18" defer></script>
+  <script src="/static/app.js?v=20261215_theme" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +33,12 @@
         <strong id="header-pnl">₹0</strong>
       </div>
 
+      <select id="theme-select" class="theme-select" aria-label="Color Theme" title="Choose dashboard color theme">
+        <option value="light-grey-blue">💎 Light Grey-Blue</option>
+        <option value="emerald-gold">🌿 Emerald &amp; Gold</option>
+        <option value="royal-navy">🌊 Royal Navy</option>
+        <option value="classic-dark">🌙 Classic Charcoal</option>
+      </select>
       <button type="button" id="btn-scan" class="btn btn-primary">Run Scan</button>
       <button type="button" id="btn-open-settings" class="btn btn-ghost">Dhan &amp; Risk Settings</button>
     </div>
