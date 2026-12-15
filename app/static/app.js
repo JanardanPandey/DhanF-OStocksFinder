@@ -1534,7 +1534,7 @@
         return PIVOT_CROSS_KEYS.some((kw) => sn.includes(kw));
       };
       const tabPivotEl = document.getElementById('tab-pivot-count');
-      if (tabPivotEl) tabPivotEl.textContent = allSetups.filter((s) => Number(s.ai_score || 0) >= 60 && _isPivotCrossSetup(s)).length;
+      if (tabPivotEl) tabPivotEl.textContent = allSetups.filter((s) => _isPivotCrossSetup(s)).length;
 
       const regimeEl = document.getElementById('ai-regime-text');
       const breadthEl = document.getElementById('ai-kpi-breadth');
@@ -1563,7 +1563,7 @@
       } else if (selectedGrade === 'LVP') {
         displaySetups = displaySetups.filter((s) => Boolean(s.is_lvp) || _hasSetupMatch(s, ['lowest-vol pullback']));
       } else if (selectedGrade === 'PIVOT_CROSS') {
-        displaySetups = displaySetups.filter((s) => Number(s.ai_score || 0) >= 60 && _isPivotCrossSetup(s));
+        displaySetups = displaySetups.filter((s) => _isPivotCrossSetup(s));
       } else if (selectedGrade === 'GRADE_A_PLUS') {
         displaySetups = displaySetups.filter((s) => (s.ai_score || 0) >= 75);
       } else if (selectedGrade === 'GRADE_A') {

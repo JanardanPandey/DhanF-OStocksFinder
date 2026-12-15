@@ -2047,9 +2047,17 @@ def _scan_ai_sniper_setups_impl(
                 stack_bonus = (12 if len(stack) >= 3 else (8 if len(stack) == 2 else 0))
                 sc = min(99, base_sc + stack_bonus)
                 ml_val = float(ai_res.get("ml_prob", 0.0))
+                is_pivot_cross_tt = tt in (
+                    "Camarilla R4 Cross",
+                    "Camarilla S4 Cross",
+                    "Pivot P→R2 Cross",
+                    "Pivot P→S2 Cross",
+                    "Pivot Launchpad",
+                    "Tight Cluster BO",
+                )
                 if tt == "Lowest-Vol Pullback" and ml_val < 55.0 and sc < 65:
                     continue
-                if sc < min_score and tt != "Lowest-Vol Pullback":
+                if sc < min_score and tt != "Lowest-Vol Pullback" and not is_pivot_cross_tt:
                     continue
                 drvs_list = list(ai_res["key_drivers"])
                 if len(stack) >= 2:
