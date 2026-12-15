@@ -248,6 +248,12 @@ async def get_market_snapshots(trade_date: str | None = None) -> dict[str, Any]:
     return {"ok": True, "trade_date": d, "breadth_snapshots": breadth_rows, "sector_snapshots": sector_rows}
 
 
+@app.get("/api/sector-pulse/radar")
+async def get_sector_pulse_radar_api(trade_date: str | None = None, include_options: bool = True) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_sector_pulse_radar
+    return await get_sector_pulse_radar(target_date=trade_date, include_options=include_options)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})

@@ -164,6 +164,9 @@
       if (tab.dataset.panel === 'panel-orderblock') {
         loadOrderBlockRadar(state.userSelectedObDate).catch((err) => toast(err.message));
       }
+      if (tab.dataset.panel === 'panel-sector-pulse') {
+        loadSectorPulseRadar(state.userSelectedSpDate).catch((err) => toast(err.message));
+      }
     }
 
     tabs.forEach((tab, idx) => {
@@ -655,7 +658,7 @@
 
       tr.innerHTML = `
         <td data-value="${rank}"><span class="rank-pill ${rank <= 3 ? 'rank-top' : ''}">#${rank}</span></td>
-        <td data-value="${s.symbol}"><strong>${s.symbol}</strong><div class="muted" style="font-size:0.72rem;">${s.style}</div></td>
+        <td data-value="${s.symbol}"><strong>${s.symbol}</strong> ${s.sector ? `<span class="sector-pill">${escapeHtml(s.sector)}</span>` : ''}<div class="muted" style="font-size:0.72rem;">${s.style}</div></td>
         <td data-value="${escapeHtml(pbTag + ' ' + (s.trigger_time || ''))}">
           <div><span class="badge ${pbCls}">${escapeHtml(pbTag)}</span>${monsterBadge}</div>
           <div class="trigger-cell">${escapeHtml(s.trigger_time || '—')}</div>
@@ -1380,7 +1383,7 @@
             ${s.seen_time ? `<div class="muted" style="font-size:0.68rem;margin-top:2px;">Seen: ${escapeHtml(s.seen_time)}</div>` : ''}
           </td>
           <td data-value="${escapeHtml(s.symbol)}">
-            <div><strong>${escapeHtml(s.symbol)}</strong> <span class="badge ${dirCls}">${escapeHtml(s.direction)}</span></div>
+            <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;"><strong>${escapeHtml(s.symbol)}</strong> <span class="sector-pill">${escapeHtml(s.sector || 'F&O')}</span> <span class="badge ${dirCls}">${escapeHtml(s.direction)}</span></div>
           </td>
           <td data-value="${s.level_price}">
             <div><span class="badge ${lvlCls}">${escapeHtml(s.level_type)}</span></div>
@@ -1663,6 +1666,7 @@
           <td data-value="${escapeHtml(s.symbol)}">
             <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
               <strong style="font-size:0.95rem;">${escapeHtml(s.symbol)}</strong>
+              <span class="sector-pill">${escapeHtml(s.sector || 'F&O')}</span>
               <span class="badge ${dirCls}">${escapeHtml(s.direction)}</span>
               ${bestDayBadge}
               ${optSniperBadge}
@@ -2117,6 +2121,7 @@
               <div>
                 <span class="rank-pill ${s.rank <= 3 ? 'rank-top' : ''}">#${s.side_rank || s.rank}</span>
                 <strong style="margin-left:4px;font-size:0.92rem;">${escapeHtml(s.symbol)}</strong>
+                <span class="sector-pill" style="margin-left:4px;">${escapeHtml(s.sector || 'F&O')}</span>
                 <span class="badge ${isBull ? 'tag-long' : 'tag-short'}" style="font-size:0.62rem;margin-left:3px;">${escapeHtml(s.buildup || (isBull ? 'LONG BUILD-UP' : 'SHORT BUILD-UP'))}</span>
               </div>
               <span class="muted" style="font-size:0.7rem;">CONF <strong>${s.conf || 85}</strong></span>
@@ -2318,6 +2323,330 @@
         ? `API Key (${h.auth.app_id}) & Secret loaded from .env. Enter your Dhan Client ID above and click Generate Dhan Login Link.`
         : 'Enter your Dhan App ID and App Secret (or set DHAN_API_KEY & DHAN_API_SECRET in .env).';
     }
+  }
+
+  // =========================================================================
+  // SECTOR PULSE & TOP-5 RANGE BREAKOUT RADAR
+  // =========================================================================
+  const SP_PALETTE = [
+    '#22c55e', '#38bdf8', '#f59e0b', '#ec4899', '#a855f7', '#14b8a6',
+    '#f97316', '#eab308', '#6366f1', '#ef4444', '#84cc16', '#06b6d4',
+  ];
+  state.spHiddenSectors = state.spHiddenSectors || new Set();
+  state.spLastData = null;
+
+  function drawSectorPulseCanvas(timeline) {
+    const canvas = document.getElementById('sp-multi-canvas');
+    if (!canvas || !timeline) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const ts = timeline.timestamps || [];
+    const nifty = timeline.nifty_series || [];
+    const secMap = timeline.sector_series || {};
+    const secNames = Object.keys(secMap);
+
+    if (ts.length < 2) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '13px sans-serif';
+      ctx.fillText('Not enough 15m data points for timeline chart yet.', 24, H / 2);
+      return;
+    }
+
+    const activeSeries = [];
+    activeSeries.push({ name: 'NIFTY 50', data: nifty, color: '#fbbf24', isNifty: true });
+    secNames.forEach((sec, idx) => {
+      if (!state.spHiddenSectors.has(sec)) {
+        activeSeries.push({ name: sec, data: secMap[sec] || [], color: SP_PALETTE[idx % SP_PALETTE.length], isNifty: false });
+      }
+    });
+
+    let minY = -0.5;
+    let maxY = 0.5;
+    activeSeries.forEach((s) => {
+      (s.data || []).forEach((v) => {
+        if (v < minY) minY = v;
+        if (v > maxY) maxY = v;
+      });
+    });
+    const padY = Math.max(0.25, (maxY - minY) * 0.12);
+    minY -= padY;
+    maxY += padY;
+
+    const padL = 48;
+    const padR = 110;
+    const padT = 16;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const xOf = (i) => padL + (i / Math.max(1, ts.length - 1)) * plotW;
+    const yOf = (v) => padT + ((maxY - v) / Math.max(0.01, maxY - minY)) * plotH;
+
+    // Grid & Zero line
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.lineWidth = 1;
+    const steps = 4;
+    ctx.font = '11px monospace';
+    ctx.fillStyle = '#94a3b8';
+    for (let i = 0; i <= steps; i++) {
+      const val = minY + ((maxY - minY) * i) / steps;
+      const y = yOf(val);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.fillText(`${val >= 0 ? '+' : ''}${val.toFixed(1)}%`, 4, y + 3);
+    }
+
+    const yZero = yOf(0);
+    if (yZero >= padT && yZero <= H - padB) {
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(padL, yZero);
+      ctx.lineTo(W - padR, yZero);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // X-axis labels
+    const xStep = Math.max(1, Math.floor(ts.length / 8));
+    for (let i = 0; i < ts.length; i += xStep) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(ts[i], xOf(i) - 14, H - 7);
+    }
+
+    // Draw lines
+    activeSeries.forEach((s) => {
+      const arr = s.data || [];
+      if (!arr.length) return;
+      ctx.save();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.isNifty ? 3.2 : 1.9;
+      if (s.isNifty) ctx.setLineDash([6, 3]);
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = xOf(i);
+        const y = yOf(v);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+
+      const lastVal = arr[arr.length - 1];
+      const ly = yOf(lastVal);
+      ctx.fillStyle = s.color;
+      ctx.font = s.isNifty ? 'bold 11px sans-serif' : '10px sans-serif';
+      ctx.fillText(`${s.name} ${lastVal >= 0 ? '+' : ''}${Number(lastVal).toFixed(2)}%`, W - padR + 6, Math.max(12, Math.min(H - 12, ly + 3)));
+    });
+  }
+
+  function renderSectorPulse(data) {
+    state.spLastData = data;
+    const countEl = document.getElementById('tab-sp-count');
+    if (countEl) countEl.textContent = String((data.top5_setups || []).length);
+
+    const dateSel = document.getElementById('sp-date-select');
+    if (dateSel && (data.available_dates || []).length) {
+      const cur = data.target_date || dateSel.value;
+      dateSel.innerHTML = data.available_dates
+        .map((d) => `<option value="${escapeHtml(d)}" ${d === cur ? 'selected' : ''}>${escapeHtml(d)}</option>`)
+        .join('');
+    }
+
+    const nifty = data.nifty || {};
+    const banner = document.getElementById('sp-market-banner');
+    if (banner) {
+      const reg = nifty.regime || 'SIDEWAYS';
+      const regCls = reg === 'BULLISH' ? 'tag-long' : reg === 'BEARISH' ? 'tag-short' : '';
+      const sidewaysWarn = reg === 'SIDEWAYS'
+        ? '<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);border:1px solid var(--warn);">⚠️ SIDEWAYS — Prioritize confirmed breakouts only</span>'
+        : '';
+      banner.innerHTML = `
+        <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+          <strong style="font-size:1.02rem;">NIFTY 50</strong>
+          <span class="badge ${regCls}" style="font-size:0.82rem;padding:4px 10px;">${escapeHtml(reg)}</span>
+          <span style="font-weight:700;">${nifty.ltp ? `₹${Number(nifty.ltp).toLocaleString('en-IN')}` : 'Breadth Proxy'} (${nifty.nifty_pct >= 0 ? '+' : ''}${nifty.nifty_pct ?? 0}%)</span>
+          <span class="muted" style="font-size:0.76rem;">EMA20: ${nifty.ema20 || '—'} · EMA50: ${nifty.ema50 || '—'} · VWAP: ${nifty.vwap || '—'}</span>
+          ${sidewaysWarn}
+        </div>
+        <div style="display:flex;align-items:center;gap:0.7rem;flex-wrap:wrap;">
+          <span style="font-size:0.8rem;font-weight:700;color:var(--bull-text);">▲ ${nifty.advances || 0} Adv</span>
+          <div class="sp-breadth-bar"><div class="sp-breadth-fill" style="width:${nifty.breadth_pct ?? 50}%;"></div></div>
+          <span style="font-size:0.8rem;font-weight:700;color:var(--bear-text);">▼ ${nifty.declines || 0} Dec</span>
+          <span class="badge">${nifty.breadth_pct ?? 50}% Bullish</span>
+        </div>
+      `;
+    }
+
+    const srcEl = document.getElementById('sp-chart-source');
+    if (srcEl) srcEl.textContent = `Source: ${(data.timeline_chart || {}).source || '5m_candles'} · ${data.target_date || ''}`;
+
+    drawSectorPulseCanvas(data.timeline_chart);
+
+    // Legend pills
+    const legendEl = document.getElementById('sp-chart-legend');
+    if (legendEl) {
+      const secNames = Object.keys((data.timeline_chart || {}).sector_series || {});
+      legendEl.innerHTML = `<span class="sp-legend-btn" style="cursor:default;"><span class="sp-legend-dot" style="background:#fbbf24;"></span>NIFTY 50</span>` +
+        secNames.map((sec, idx) => {
+          const color = SP_PALETTE[idx % SP_PALETTE.length];
+          const hidden = state.spHiddenSectors.has(sec);
+          return `<button type="button" class="sp-legend-btn ${hidden ? 'muted-line' : ''}" data-sp-sec="${escapeHtml(sec)}"><span class="sp-legend-dot" style="background:${color};"></span>${escapeHtml(sec)}</button>`;
+        }).join('');
+      legendEl.querySelectorAll('[data-sp-sec]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sec = btn.getAttribute('data-sp-sec');
+          if (state.spHiddenSectors.has(sec)) state.spHiddenSectors.delete(sec);
+          else state.spHiddenSectors.add(sec);
+          btn.classList.toggle('muted-line');
+          drawSectorPulseCanvas(state.spLastData?.timeline_chart);
+        });
+      });
+    }
+
+    // Top-5 Aligned Range Breakouts
+    const top5Wrap = document.getElementById('sp-top5-wrap');
+    if (top5Wrap) {
+      const list = data.top5_setups || [];
+      if (!list.length) {
+        top5Wrap.innerHTML = '<p class="muted" style="padding:0.75rem;">No low-gap (≤1.5%) sector-aligned range breakouts found for this session.</p>';
+      } else {
+        top5Wrap.innerHTML = `
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Stock &amp; Sector</th>
+                <th>Signal</th>
+                <th>Price / Gap</th>
+                <th>Multi-Day Box &amp; Vol</th>
+                <th>R1 / S2 &amp; OI Buildup</th>
+                <th>Option Contract (ATM/ITM)</th>
+                <th>Entry / SL / T1 / T2</th>
+                <th>Rule Score</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${list.map((s, idx) => {
+                const isLong = s.direction === 'LONG';
+                const sigCls = isLong ? 'tag-long' : 'tag-short';
+                const oc = s.option_contract;
+                const ocHtml = oc
+                  ? `<div><strong>${escapeHtml(oc.strike)} ${escapeHtml(oc.option_type)}</strong> · ₹${oc.ltp}</div>
+                     <div class="muted" style="font-size:0.7rem;">OI ${Number(oc.oi || 0).toLocaleString('en-IN')} · Lot ${oc.lot_size || '—'}${oc.spread_pct != null ? ` · Spr ${oc.spread_pct}%` : ''}</div>`
+                  : `<span class="muted" style="font-size:0.73rem;">${data.is_today ? 'Awaiting Live OC' : 'Historical (N/A)'}</span>`;
+                return `
+                  <tr class="sp-top5-row" data-idx="${idx}" style="cursor:pointer;">
+                    <td><span class="rank-pill ${idx < 3 ? 'rank-top' : ''}">#${idx + 1}</span></td>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
+                        <strong>${escapeHtml(s.symbol)}</strong>
+                        <span class="sector-pill">${escapeHtml(s.sector)}</span>
+                      </div>
+                      <div class="muted" style="font-size:0.7rem;">Sector ${s.sector_avg_pct >= 0 ? '+' : ''}${s.sector_avg_pct}% (${s.sector_bullish_pct}% Bull)</div>
+                    </td>
+                    <td><span class="badge ${sigCls}">${escapeHtml(s.signal)}</span></td>
+                    <td>
+                      <div><strong>₹${Number(s.ltp).toLocaleString('en-IN')}</strong> <span style="color:${isLong ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;">(${s.change_pct >= 0 ? '+' : ''}${s.change_pct}% / ₹${s.rupee_move >= 0 ? '+' : ''}${s.rupee_move})</span></div>
+                      <div class="muted" style="font-size:0.7rem;">Gap ${s.gap_pct >= 0 ? '+' : ''}${s.gap_pct}% · RVOL ${s.rvol}x</div>
+                    </td>
+                    <td>
+                      <div><span class="badge">${s.box_days}D ${escapeHtml(s.range_status)}</span> (${s.range_pct}%)</div>
+                      <div class="muted" style="font-size:0.7rem;">Box ₹${s.box_lo}–₹${s.box_hi} · BoxVol <strong>${s.range_vol_ratio}x</strong></div>
+                    </td>
+                    <td>
+                      <div>${s.r1_s2_hit ? (isLong ? '✅ > R1' : '✅ < S2') : '—'} (R1 ₹${s.r1} / S2 ₹${s.s2})</div>
+                      <div class="muted" style="font-size:0.7rem;">OI: <strong>${escapeHtml((s.fut_buildup || 'NEUTRAL').replace('_', ' '))}</strong> (${s.oi_change_pct >= 0 ? '+' : ''}${s.oi_change_pct}%)</div>
+                    </td>
+                    <td>${ocHtml}</td>
+                    <td style="font-size:0.74rem;">
+                      <div>In: <strong>₹${s.entry_price}</strong> · SL: <span style="color:var(--bear-text);">₹${s.stop_loss}</span></div>
+                      <div>T1: <span style="color:var(--bull-text);">₹${s.target_1}</span> · T2: ₹${s.target_2}</div>
+                    </td>
+                    <td>
+                      <span class="badge">${s.rule_score}/100</span>
+                      <div class="muted" style="font-size:0.66rem;max-width:160px;">${escapeHtml((s.reasons || []).slice(0, 2).join(' · '))}</div>
+                    </td>
+                    <td>
+                      <div style="display:flex;gap:0.3rem;">
+                        <button type="button" class="btn btn-sm sp-btn-chart" title="Open Range-Box Chart">📊</button>
+                        <button type="button" class="btn btn-sm sp-btn-oc" title="Open Option Chain">⛓️</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        `;
+        top5Wrap.querySelectorAll('.sp-top5-row').forEach((tr) => {
+          const idx = Number(tr.getAttribute('data-idx'));
+          const s = list[idx];
+          const chartSetup = { ...s, target_price: s.target_1, level_type: `${s.box_days}D Box`, level_price: s.direction === 'LONG' ? s.box_hi : s.box_lo };
+          tr.querySelector('.sp-btn-chart')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(s.symbol, '5m', chartSetup); });
+          tr.querySelector('.sp-btn-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(s.symbol); });
+          tr.addEventListener('click', () => openChartModal(s.symbol, '5m', chartSetup));
+        });
+      }
+    }
+
+    // Sector Cards Grid with expandable constituents drawer
+    const grid = document.getElementById('sp-sectors-grid');
+    if (grid) {
+      const secs = data.sectors || [];
+      grid.innerHTML = secs.map((sec, i) => {
+        const isBull = sec.direction === 'BULLISH';
+        const isBear = sec.direction === 'BEARISH';
+        const dirCls = isBull ? 'tag-long' : isBear ? 'tag-short' : '';
+        return `
+          <div class="sp-sector-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${escapeHtml(sec.sector)}</strong>
+              <span class="badge ${dirCls}">${sec.bullish_pct}% Bull (${sec.avg_pct >= 0 ? '+' : ''}${sec.avg_pct}%)</span>
+            </div>
+            <div class="sp-sector-bar"><div style="width:${sec.bullish_pct}%;"></div></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.75rem;">
+              <span><span style="color:var(--bull-text);">▲ ${sec.advances}</span> · <span style="color:var(--bear-text);">▼ ${sec.declines}</span> · vs Nifty ${sec.vs_nifty >= 0 ? '+' : ''}${sec.vs_nifty}%</span>
+              <button type="button" class="btn btn-sm sp-view-stocks" data-sec-idx="${i}">→ View stocks (${sec.total})</button>
+            </div>
+            <div class="sp-drawer" id="sp-drawer-${i}" hidden>
+              ${(sec.stocks || []).map((st) => `
+                <div class="sp-drawer-row" data-sym="${escapeHtml(st.symbol)}">
+                  <div><strong>${escapeHtml(st.symbol)}</strong> <span class="sector-pill">${escapeHtml(st.sector)}</span></div>
+                  <div style="text-align:right;">
+                    <span style="color:${st.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;">${st.change_pct >= 0 ? '+' : ''}${st.change_pct}%</span>
+                    <span class="muted"> · ${escapeHtml(st.range_status)} · ${st.rvol}x</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+      grid.querySelectorAll('.sp-view-stocks').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const dr = document.getElementById(`sp-drawer-${btn.getAttribute('data-sec-idx')}`);
+          if (dr) dr.hidden = !dr.hidden;
+        });
+      });
+      grid.querySelectorAll('.sp-drawer-row').forEach((row) => {
+        row.addEventListener('click', () => openChartModal(row.getAttribute('data-sym'), '5m', null));
+      });
+    }
+  }
+
+  async function loadSectorPulseRadar(explicitDate = null) {
+    const qs = new URLSearchParams();
+    if (explicitDate) qs.set('trade_date', explicitDate);
+    const data = await fetchJson(`/api/sector-pulse/radar?${qs.toString()}`);
+    renderSectorPulse(data);
   }
 
   function wireEvents() {
@@ -2775,6 +3104,35 @@
         btn.textContent = 'Refresh OB';
       }
     });
+
+    // Sector Pulse Controls
+    document.getElementById('sp-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedSpDate = e.target.value;
+      loadSectorPulseRadar(e.target.value).catch((err) => toast(err.message));
+    });
+    document.getElementById('sp-refresh-btn')?.addEventListener('click', async () => {
+      const btn = document.getElementById('sp-refresh-btn');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      try {
+        await loadSectorPulseRadar(state.userSelectedSpDate);
+        toast('Sector Pulse & Top-5 updated');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '↻ Refresh Pulse';
+      }
+    });
+    document.getElementById('sp-toggle-all-btn')?.addEventListener('click', () => {
+      const secNames = Object.keys((state.spLastData?.timeline_chart || {}).sector_series || {});
+      if (state.spHiddenSectors.size > 0) {
+        state.spHiddenSectors.clear();
+      } else {
+        secNames.forEach((s) => state.spHiddenSectors.add(s));
+      }
+      if (state.spLastData) renderSectorPulse(state.spLastData);
+    });
   }
 
   async function boot() {
@@ -2812,6 +3170,7 @@
       loadAiConfluenceRadar(),
       loadTradeFinderRadar(),
       loadOrderBlockRadar(),
+      loadSectorPulseRadar(),
       loadPortfolio(),
       loadUniverse(),
     ]);

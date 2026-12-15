@@ -83,6 +83,9 @@
         <button type="button" role="tab" id="tab-orderblock" aria-selected="false" tabindex="-1" data-panel="panel-orderblock">
           🧱 OrderBlock (<span id="tab-ob-count">0</span>)
         </button>
+        <button type="button" role="tab" id="tab-sector-pulse" aria-selected="false" tabindex="-1" data-panel="panel-sector-pulse">
+          📊 Sector Pulse (<span id="tab-sp-count">0</span>)
+        </button>
       </div>
 
       <!-- PANEL 1: TRADING IDEAS & CHART (Data preserved for background calculations) -->
@@ -805,6 +808,58 @@
                 <p class="muted" style="text-align:center;margin:2rem 0;">Click any stock on the Liquidity Board to open its OrderBlock Zone &amp; Price Ladder.</p>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SECTOR PULSE & TOP-5 RANGE BREAKOUT RADAR -->
+      <section role="tabpanel" id="panel-sector-pulse" aria-labelledby="tab-sector-pulse" class="tabpanel" hidden>
+        <div class="panel-card">
+          <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+            <div>
+              <h2>📊 Sector Pulse &amp; Top-5 Aligned Range Breakouts</h2>
+              <p class="muted" style="font-size:0.8rem;">Nifty 50 + All Sectors 15m Directional Canvas · Low-Gap Multi-Day Box + Heavy Volume + R1/S2 + OI Buildup</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+              <label for="sp-date-select" class="muted" style="font-size:0.78rem;">Session:</label>
+              <select id="sp-date-select" class="select-sm"></select>
+              <button type="button" id="sp-refresh-btn" class="btn btn-primary btn-sm">↻ Refresh Pulse</button>
+            </div>
+          </div>
+
+          <!-- Market Overview & Breadth Gauge -->
+          <div id="sp-market-banner" class="sp-market-banner">
+            <div class="muted">Loading Nifty 50 &amp; F&amp;O market breadth...</div>
+          </div>
+
+          <!-- Nifty 50 + All Sectors Multi-Color Canvas Chart -->
+          <div class="sp-chart-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;">
+              <div>
+                <strong style="font-size:0.92rem;">📈 Nifty 50 vs All Sectors (15m Intraday % Move)</strong>
+                <span id="sp-chart-source" class="muted" style="font-size:0.72rem;margin-left:0.5rem;"></span>
+              </div>
+              <button type="button" id="sp-toggle-all-btn" class="btn btn-sm">Toggle All Sectors</button>
+            </div>
+            <div class="sp-canvas-wrap">
+              <canvas id="sp-multi-canvas" width="1100" height="280"></canvas>
+            </div>
+            <div id="sp-chart-legend" class="sp-chart-legend"></div>
+          </div>
+
+          <!-- Top-5 Market & Sector-Aligned Low-Gap Range Breakouts -->
+          <div style="margin-top:1.1rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;">
+              <h3 style="margin:0;font-size:0.98rem;">🎯 Top-5 Market &amp; Sector-Aligned Range Breakouts (Low Gap ≤1.5%)</h3>
+              <span class="muted" style="font-size:0.74rem;">Rule-based quality score (not win probability) · Click any row for Chart &amp; Option Chain</span>
+            </div>
+            <div id="sp-top5-wrap" class="sp-top5-wrap"></div>
+          </div>
+
+          <!-- Sector Sentiment Cards Grid (Expandable Stocks Drawer) -->
+          <div style="margin-top:1.25rem;">
+            <h3 style="margin:0 0 0.6rem 0;font-size:0.98rem;">🏭 Sector Sentiment &amp; Constituents (Click &ldquo;View stocks&rdquo; to inspect)</h3>
+            <div id="sp-sectors-grid" class="sp-sectors-grid"></div>
           </div>
         </div>
       </section>

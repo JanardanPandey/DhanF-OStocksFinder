@@ -316,8 +316,10 @@ def get_htf_liquidity_levels(symbol: str, target_date: datetime.date | str) -> d
         is_s4_confluent = True
         s4_confluence_anchor = f"20D Swing Low (₹{swing_ssl_20d:,.2f})"
 
+    from app.tradefinder_orderblock_engine import _SECTOR_MAP
     res = {
         "symbol": symbol,
+        "sector": _SECTOR_MAP.get(symbol, "OTHERS"),
         "daily_bsl": round(pdh, 2),
         "daily_ssl": round(pdl, 2),
         "weekly_bsl": round(pwh, 2),
@@ -1167,6 +1169,11 @@ def scan_point_in_time_liquidity_setups(
         epoch = int(s.get("epoch_ts", 0))
         is_live = 1 if "LIVE" in str(s.get("trigger_time", "")) else 0
         return (epoch, is_live)
+
+    from app.tradefinder_orderblock_engine import _SECTOR_MAP
+    for s in setups:
+        if not s.get("sector"):
+            s["sector"] = _SECTOR_MAP.get(s.get("symbol", ""), "OTHERS")
 
     setups.sort(key=_trigger_sort_key, reverse=True)
     return setups

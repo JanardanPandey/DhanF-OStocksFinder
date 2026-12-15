@@ -1,0 +1,612 @@
+from __future__ import annotations
+
+import asyncio
+import datetime
+import math
+from collections import defaultdict
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from app.database import db
+from app.market_recorder import TZ_IST, _compute_nifty_regime
+from app.tradefinder_orderblock_engine import _SECTOR_MAP
+
+
+def _get_trading_dates_desc(limit: int = 30) -> list[str]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT date(ts, 'unixepoch', '+330 minutes') AS d
+            FROM candles
+            WHERE symbol = 'RELIANCE' AND timeframe = '5m'
+            ORDER BY d DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [r["d"] for r in rows if r["d"]]
+
+
+def _load_universe_5m_window(target_date: str, lookback_days: int = 22) -> pd.DataFrame:
+    t_dt = datetime.date.fromisoformat(target_date)
+    start_dt = t_dt - datetime.timedelta(days=lookback_days + 10)
+    start_ts = int(datetime.datetime.combine(start_dt, datetime.time(0, 0), tzinfo=TZ_IST).timestamp())
+    end_ts = int(datetime.datetime.combine(t_dt, datetime.time(23, 59), tzinfo=TZ_IST).timestamp())
+
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT symbol, ts, open, high, low, close, volume
+            FROM candles
+            WHERE timeframe = '5m' AND ts BETWEEN ? AND ?
+            ORDER BY symbol, ts
+            """,
+            (start_ts, end_ts),
+        ).fetchall()
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame([dict(r) for r in rows])
+    dt_ist = pd.to_datetime(df["ts"], unit="s", utc=True).dt.tz_convert(TZ_IST)
+    df["trade_date"] = dt_ist.dt.strftime("%Y-%m-%d")
+    df["hhmm"] = dt_ist.dt.strftime("%H:%M")
+    return df
+
+
+def _load_futures_oi_map(target_date: str) -> dict[str, dict[str, Any]]:
+    t_dt = datetime.date.fromisoformat(target_date)
+    start_ts = int(datetime.datetime.combine(t_dt, datetime.time(9, 0), tzinfo=TZ_IST).timestamp())
+    end_ts = int(datetime.datetime.combine(t_dt, datetime.time(15, 35), tzinfo=TZ_IST).timestamp())
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        with db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT symbol, ts, close, oi
+                FROM futures_5m_oi
+                WHERE ts BETWEEN ? AND ?
+                ORDER BY symbol, ts
+                """,
+                (start_ts, end_ts),
+            ).fetchall()
+        if not rows:
+            return out
+        by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            by_sym[str(r["symbol"]).upper()].append(dict(r))
+        for sym, bars in by_sym.items():
+            if len(bars) < 2:
+                continue
+            first, last = bars[0], bars[-1]
+            c0, c1 = float(first["close"] or 0), float(last["close"] or 0)
+            oi0, oi1 = float(first["oi"] or 0), float(last["oi"] or 0)
+            if c0 <= 0 or oi0 <= 0:
+                continue
+            px_chg = (c1 - c0) / c0 * 100.0
+            oi_chg = (oi1 - oi0) / oi0 * 100.0
+            if px_chg >= 0.15 and oi_chg >= 0.5:
+                buildup = "LONG_BUILDUP"
+            elif px_chg <= -0.15 and oi_chg >= 0.5:
+                buildup = "SHORT_BUILDUP"
+            elif px_chg >= 0.15 and oi_chg <= -0.5:
+                buildup = "SHORT_COVERING"
+            elif px_chg <= -0.15 and oi_chg <= -0.5:
+                buildup = "LONG_UNWINDING"
+            else:
+                buildup = "NEUTRAL"
+            out[sym] = {
+                "buildup": buildup,
+                "oi_change_pct": round(oi_chg, 2),
+                "fut_px_chg_pct": round(px_chg, 2),
+            }
+    except Exception:
+        pass
+    return out
+
+
+def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]:
+    avail_dates = _get_trading_dates_desc(30)
+    today_str = datetime.datetime.now(TZ_IST).date().isoformat()
+    if not target_date:
+        target_date = avail_dates[0] if avail_dates else today_str
+
+    df_all = _load_universe_5m_window(target_date, lookback_days=22)
+    if df_all.empty:
+        return {
+            "ok": False,
+            "target_date": target_date,
+            "available_dates": avail_dates,
+            "nifty": {"regime": "SIDEWAYS", "ltp": 0, "ema20": 0, "ema50": 0, "vwap": 0, "nifty_pct": 0, "advances": 0, "declines": 0, "total": 0, "breadth_pct": 50.0},
+            "timeline_chart": {"timestamps": [], "nifty_series": [], "sector_series": {}, "source": "empty"},
+            "sectors": [],
+            "top5_setups": [],
+        }
+
+    # Separate NIFTY50 if present vs F&O stocks
+    df_nifty = df_all[df_all["symbol"] == "NIFTY50"].copy()
+    df_stocks = df_all[df_all["symbol"].isin(_SECTOR_MAP.keys())].copy()
+
+    # Daily OHLCV per symbol for prior sessions
+    daily_df = (
+        df_stocks.groupby(["symbol", "trade_date"], as_index=False)
+        .agg(
+            open=("open", "first"),
+            high=("high", "max"),
+            low=("low", "min"),
+            close=("close", "last"),
+            volume=("volume", "sum"),
+        )
+        .sort_values(["symbol", "trade_date"])
+    )
+
+    today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
+    if today_bars.empty:
+        # fallback to latest date in df_stocks
+        latest_d = sorted(df_stocks["trade_date"].unique())[-1]
+        target_date = latest_d
+        today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
+
+    fut_oi_map = _load_futures_oi_map(target_date)
+
+    # 1. Per-stock metrics (today intraday + multi-day box + R1/S2 + range volume)
+    stock_rows: list[dict[str, Any]] = []
+    sector_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+
+    # 15m bucket helper for today's timeline
+    today_bars["min_of_day"] = (
+        today_bars["hhmm"].str.slice(0, 2).astype(int) * 60 + today_bars["hhmm"].str.slice(3, 5).astype(int)
+    )
+    today_bars["bucket_15m"] = (today_bars["min_of_day"] // 15) * 15
+    today_bars["b_hhmm"] = today_bars["bucket_15m"].apply(lambda m: f"{m // 60:02d}:{m % 60:02d}")
+
+    prior_daily_all = daily_df[daily_df["trade_date"] < target_date]
+    prior_by_sym = {sym: grp.tail(20) for sym, grp in prior_daily_all.groupby("symbol")}
+    today_by_sym = {sym: grp.sort_values("ts") for sym, grp in today_bars.groupby("symbol")}
+
+    for sym, grp in today_by_sym.items():
+        if grp.empty:
+            continue
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        prior = prior_by_sym.get(sym)
+        if prior is None or len(prior) < 4:
+            continue
+
+        prev_day = prior.iloc[-1]
+        prev_close = float(prev_day["close"])
+        if prev_close <= 0:
+            continue
+
+        t_open = float(grp["open"].iloc[0])
+        t_close = float(grp["close"].iloc[-1])
+        t_high = float(grp["high"].max())
+        t_low = float(grp["low"].min())
+        t_vol = float(grp["volume"].sum())
+        tp = (grp["high"] + grp["low"] + grp["close"]) / 3.0
+        vwap = float((tp * grp["volume"]).sum() / max(1.0, float(grp["volume"].sum())))
+        if vwap <= 0:
+            vwap = t_close
+
+        chg_pct = (t_close - prev_close) / prev_close * 100.0
+        gap_pct = (t_open - prev_close) / prev_close * 100.0
+        avg_20d_vol = float(prior["volume"].mean()) if len(prior) > 0 else max(1.0, t_vol)
+        rvol = t_vol / max(1.0, avg_20d_vol)
+
+        # Floor Pivot R1 / S2 from previous day
+        pp = (float(prev_day["high"]) + float(prev_day["low"]) + prev_close) / 3.0
+        r1 = 2.0 * pp - float(prev_day["low"])
+        s2 = pp - (float(prev_day["high"]) - float(prev_day["low"]))
+
+        # Multi-day Consolidation Box (3 to 5 days prior): pick tightest 3D/4D/5D box
+        best_box = None
+        for win in (3, 4, 5):
+            if len(prior) < win:
+                continue
+            sub = prior.tail(win)
+            b_hi = float(sub["high"].max())
+            b_lo = float(sub["low"].min())
+            b_mid = (b_hi + b_lo) / 2.0
+            rng_pct = (b_hi - b_lo) / max(0.01, b_mid) * 100.0
+            b_vol_ratio = float(sub["volume"].mean()) / max(1.0, avg_20d_vol)
+            if best_box is None or rng_pct < best_box["range_pct"]:
+                best_box = {
+                    "box_days": win,
+                    "box_hi": round(b_hi, 2),
+                    "box_lo": round(b_lo, 2),
+                    "range_pct": round(rng_pct, 2),
+                    "range_vol_ratio": round(b_vol_ratio, 2),
+                }
+
+        if best_box is None:
+            continue
+
+        if t_close > best_box["box_hi"]:
+            range_status = "BREAKOUT"
+        elif t_close < best_box["box_lo"]:
+            range_status = "BREAKDOWN"
+        else:
+            range_status = "IN_RANGE"
+
+        oi_info = fut_oi_map.get(sym, {"buildup": "NEUTRAL", "oi_change_pct": 0.0, "fut_px_chg_pct": 0.0})
+
+        item = {
+            "symbol": sym,
+            "sector": sec,
+            "ltp": round(t_close, 2),
+            "open": round(t_open, 2),
+            "prev_close": round(prev_close, 2),
+            "high": round(t_high, 2),
+            "low": round(t_low, 2),
+            "vwap": round(vwap, 2),
+            "above_vwap": bool(t_close >= vwap),
+            "change_pct": round(chg_pct, 2),
+            "gap_pct": round(gap_pct, 2),
+            "rvol": round(rvol, 2),
+            "r1": round(r1, 2),
+            "s2": round(s2, 2),
+            "box_days": best_box["box_days"],
+            "box_hi": best_box["box_hi"],
+            "box_lo": best_box["box_lo"],
+            "range_pct": best_box["range_pct"],
+            "range_vol_ratio": best_box["range_vol_ratio"],
+            "range_status": range_status,
+            "fut_buildup": oi_info["buildup"],
+            "oi_change_pct": oi_info["oi_change_pct"],
+            "open_eq_low": abs(t_open - t_low) / max(0.01, t_open) <= 0.002,
+            "open_eq_high": abs(t_high - t_open) / max(0.01, t_open) <= 0.002,
+            "prev_close_ref": prev_close,
+            "grp_df": grp,
+        }
+        stock_rows.append(item)
+        sector_buckets[sec].append(item)
+
+    # 2. Nifty 50 Regime & Market Breadth
+    advances = sum(1 for x in stock_rows if x["change_pct"] > 0)
+    declines = sum(1 for x in stock_rows if x["change_pct"] < 0)
+    total_st = max(1, len(stock_rows))
+    breadth_pct = round(advances / total_st * 100.0, 1)
+    market_avg_pct = round(float(np.mean([x["change_pct"] for x in stock_rows])) if stock_rows else 0.0, 2)
+
+    nifty_info: dict[str, Any] = {
+        "regime": "BULLISH" if breadth_pct >= 58.0 else ("BEARISH" if breadth_pct <= 42.0 else "SIDEWAYS"),
+        "ltp": 0.0,
+        "ema20": 0.0,
+        "ema50": 0.0,
+        "vwap": 0.0,
+        "nifty_pct": market_avg_pct,
+        "advances": advances,
+        "declines": declines,
+        "total": len(stock_rows),
+        "breadth_pct": breadth_pct,
+        "source": "F&O Breadth Proxy",
+    }
+
+    if target_date == today_str:
+        n_reg = _compute_nifty_regime()
+        if n_reg.get("nifty_ltp", 0) > 0:
+            nifty_info.update({
+                "regime": n_reg["nifty_regime"],
+                "ltp": n_reg["nifty_ltp"],
+                "ema20": n_reg["nifty_ema20"],
+                "ema50": n_reg["nifty_ema50"],
+                "vwap": n_reg["nifty_vwap"],
+                "source": "NIFTY50 Live 5m",
+            })
+    if not df_nifty.empty:
+        n_today = df_nifty[df_nifty["trade_date"] == target_date].sort_values("ts")
+        n_prior = df_nifty[df_nifty["trade_date"] < target_date].sort_values("ts")
+        if not n_today.empty:
+            n_ltp = float(n_today["close"].iloc[-1])
+            n_prev = float(n_prior["close"].iloc[-1]) if not n_prior.empty else float(n_today["open"].iloc[0])
+            nifty_info["ltp"] = round(n_ltp, 2)
+            nifty_info["nifty_pct"] = round((n_ltp - n_prev) / max(0.01, n_prev) * 100.0, 2)
+            if len(df_nifty) >= 50:
+                ema20 = float(df_nifty["close"].ewm(span=20, adjust=False).mean().iloc[-1])
+                ema50 = float(df_nifty["close"].ewm(span=50, adjust=False).mean().iloc[-1])
+                nifty_info["ema20"] = round(ema20, 2)
+                nifty_info["ema50"] = round(ema50, 2)
+                if n_ltp > ema20 and ema20 > ema50:
+                    nifty_info["regime"] = "BULLISH"
+                elif n_ltp < ema20 and ema20 < ema50:
+                    nifty_info["regime"] = "BEARISH"
+                else:
+                    nifty_info["regime"] = "SIDEWAYS"
+            nifty_info["source"] = "NIFTY50 5m"
+
+    # 3. Sector Cards
+    sectors_list: list[dict[str, Any]] = []
+    for sec, items in sector_buckets.items():
+        if len(items) < 2:
+            continue
+        adv = sum(1 for x in items if x["change_pct"] > 0)
+        dec = sum(1 for x in items if x["change_pct"] < 0)
+        bull_pct = round(adv / len(items) * 100.0, 1)
+        avg_pct = round(float(np.mean([x["change_pct"] for x in items])), 2)
+        vs_nifty = round(avg_pct - nifty_info["nifty_pct"], 2)
+        direction = "BULLISH" if (bull_pct >= 55.0 and avg_pct > 0) else ("BEARISH" if (bull_pct <= 45.0 and avg_pct < 0) else "NEUTRAL")
+        clean_stocks = [
+            {k: v for k, v in st.items() if k not in ("grp_df", "prev_close_ref")}
+            for st in sorted(items, key=lambda z: abs(z["change_pct"]), reverse=True)
+        ]
+        sectors_list.append({
+            "sector": sec,
+            "bullish_pct": bull_pct,
+            "advances": adv,
+            "declines": dec,
+            "total": len(items),
+            "avg_pct": avg_pct,
+            "vs_nifty": vs_nifty,
+            "direction": direction,
+            "stocks": clean_stocks,
+        })
+    sectors_list.sort(key=lambda s: abs(s["avg_pct"]), reverse=True)
+    sector_dir_map = {s["sector"]: s for s in sectors_list}
+
+    # 4. 15m Multi-Color Timeline Chart (Nifty50 + All Sectors on same canvas)
+    timestamps = sorted(today_bars["b_hhmm"].unique())
+    sector_series: dict[str, list[float]] = {}
+    nifty_series: list[float] = []
+
+    # Check if sector_trend_snapshots has >= 3 points for target_date
+    snap_used = False
+    try:
+        with db.connect() as conn:
+            s_rows = conn.execute(
+                """
+                SELECT hhmm, nifty_ltp, sector, sector_pct
+                FROM sector_trend_snapshots
+                WHERE trade_date = ?
+                ORDER BY ts ASC
+                """,
+                (target_date,),
+            ).fetchall()
+        if len(s_rows) >= 15:
+            ts_set = sorted({r["hhmm"] for r in s_rows})
+            if len(ts_set) >= 3:
+                snap_used = True
+                timestamps = ts_set
+                n_by_t = {r["hhmm"]: float(r["nifty_ltp"] or 0) for r in s_rows if r["nifty_ltp"]}
+                n_base = n_by_t.get(timestamps[0], 0.0)
+                nifty_series = [
+                    round((n_by_t.get(t, n_base) - n_base) / max(1.0, n_base) * 100.0, 2) if n_base > 0 else 0.0
+                    for t in timestamps
+                ]
+                sec_grid: dict[str, dict[str, float]] = defaultdict(dict)
+                for r in s_rows:
+                    sec_grid[r["sector"]][r["hhmm"]] = round(float(r["sector_pct"] or 0.0), 2)
+                for sec, tmap in sec_grid.items():
+                    last_v = 0.0
+                    arr = []
+                    for t in timestamps:
+                        if t in tmap:
+                            last_v = tmap[t]
+                        arr.append(last_v)
+                    sector_series[sec] = arr
+    except Exception:
+        pass
+
+    if not snap_used and timestamps:
+        # Build 15m series cleanly from 5m candles
+        sym_15m: dict[str, dict[str, float]] = {}
+        for st in stock_rows:
+            g = st["grp_df"]
+            prev_c = st["prev_close_ref"]
+            b_last = g.groupby("b_hhmm")["close"].last()
+            sym_15m[st["symbol"]] = {t: round((float(c) - prev_c) / prev_c * 100.0, 2) for t, c in b_last.items()}
+
+        for sec, items in sector_buckets.items():
+            if len(items) < 2:
+                continue
+            arr = []
+            for t in timestamps:
+                vals = [sym_15m[x["symbol"]].get(t) for x in items if t in sym_15m.get(x["symbol"], {})]
+                arr.append(round(float(np.mean(vals)), 2) if vals else (arr[-1] if arr else 0.0))
+            sector_series[sec] = arr
+
+        # Nifty series
+        if not df_nifty.empty:
+            n_today = df_nifty[df_nifty["trade_date"] == target_date].copy()
+            n_prior = df_nifty[df_nifty["trade_date"] < target_date].sort_values("ts")
+            if not n_today.empty:
+                n_prev = float(n_prior["close"].iloc[-1]) if not n_prior.empty else float(n_today["open"].iloc[0])
+                n_today["min_of_day"] = n_today["hhmm"].str.slice(0, 2).astype(int) * 60 + n_today["hhmm"].str.slice(3, 5).astype(int)
+                n_today["b_hhmm"] = ((n_today["min_of_day"] // 15) * 15).apply(lambda m: f"{m // 60:02d}:{m % 60:02d}")
+                nb = n_today.groupby("b_hhmm")["close"].last()
+                last_nv = 0.0
+                for t in timestamps:
+                    if t in nb.index:
+                        last_nv = round((float(nb.loc[t]) - n_prev) / max(0.01, n_prev) * 100.0, 2)
+                    nifty_series.append(last_nv)
+        if not nifty_series:
+            for i in range(len(timestamps)):
+                vals = [arr[i] for arr in sector_series.values() if i < len(arr)]
+                nifty_series.append(round(float(np.mean(vals)), 2) if vals else 0.0)
+
+    # 5. Top-5 Market & Sector-Aligned Low-Gap Multi-Day Range Breakouts
+    regime = nifty_info["regime"]
+    target_dir = "LONG" if regime == "BULLISH" else ("SHORT" if regime == "BEARISH" else "BOTH")
+
+    candidates: list[dict[str, Any]] = []
+    for st in stock_rows:
+        # Low gap only (<= 1.5%)
+        if abs(st["gap_pct"]) > 1.5:
+            continue
+
+        sec_info = sector_dir_map.get(st["sector"])
+        if not sec_info:
+            continue
+
+        # Determine candidate direction
+        cand_dir = "LONG" if st["change_pct"] >= 0 else "SHORT"
+        if target_dir != "BOTH" and cand_dir != target_dir:
+            continue
+
+        # Sector must support stock & Nifty direction
+        if cand_dir == "LONG":
+            if sec_info["avg_pct"] <= 0 or sec_info["vs_nifty"] < -0.15:
+                continue
+            if st["range_status"] != "BREAKOUT" and st["change_pct"] < 0.8:
+                continue
+            r1_s2_hit = st["ltp"] > st["r1"]
+            oi_ok = st["fut_buildup"] in ("LONG_BUILDUP", "SHORT_COVERING")
+            oi_conflict = st["fut_buildup"] in ("SHORT_BUILDUP", "LONG_UNWINDING")
+            entry_px = st["ltp"]
+            sl_px = round(max(st["box_hi"] * 0.996, st["vwap"] * 0.995, entry_px * 0.988), 2)
+            if sl_px >= entry_px:
+                sl_px = round(entry_px * 0.99, 2)
+            risk = max(0.5, entry_px - sl_px)
+            t1_px = round(entry_px + 1.5 * risk, 2)
+            t2_px = round(entry_px + 2.5 * risk, 2)
+            signal_label = "BUY CE" if regime == "BULLISH" else "WAIT (SIDEWAYS)"
+        else:
+            if sec_info["avg_pct"] >= 0 or sec_info["vs_nifty"] > 0.15:
+                continue
+            if st["range_status"] != "BREAKDOWN" and st["change_pct"] > -0.8:
+                continue
+            r1_s2_hit = st["ltp"] < st["s2"]
+            oi_ok = st["fut_buildup"] in ("SHORT_BUILDUP", "LONG_UNWINDING")
+            oi_conflict = st["fut_buildup"] in ("LONG_BUILDUP", "SHORT_COVERING")
+            entry_px = st["ltp"]
+            sl_px = round(min(st["box_lo"] * 1.004, st["vwap"] * 1.005, entry_px * 1.012), 2)
+            if sl_px <= entry_px:
+                sl_px = round(entry_px * 1.01, 2)
+            risk = max(0.5, sl_px - entry_px)
+            t1_px = round(entry_px - 1.5 * risk, 2)
+            t2_px = round(entry_px - 2.5 * risk, 2)
+            signal_label = "BUY PE" if regime == "BEARISH" else "WAIT (SIDEWAYS)"
+
+        # Rule-based quality score (NOT win probability)
+        score = 40
+        reasons: list[str] = [f"{st['sector']} aligned ({sec_info['avg_pct']:+.2f}%)"]
+        if (cand_dir == "LONG" and st["range_status"] == "BREAKOUT") or (cand_dir == "SHORT" and st["range_status"] == "BREAKDOWN"):
+            score += 18
+            reasons.append(f"{st['box_days']}D Box {st['range_status'].title()}")
+        if st["range_vol_ratio"] >= 1.15:
+            score += 15
+            reasons.append(f"Heavy Range Vol {st['range_vol_ratio']}x")
+        if st["rvol"] >= 1.5:
+            score += 10
+            reasons.append(f"Intraday RVOL {st['rvol']}x")
+        if r1_s2_hit:
+            score += 8
+            reasons.append("R1 Breakout" if cand_dir == "LONG" else "S2 Breakdown")
+        if oi_ok:
+            score += 9
+            reasons.append(st["fut_buildup"].replace("_", " ").title())
+        elif oi_conflict:
+            score -= 10
+            reasons.append(f"OI Conflict ({st['fut_buildup'].replace('_', ' ').title()})")
+
+        score = max(0, min(100, score))
+        rupee_move = round(st["ltp"] - st["prev_close"], 2)
+
+        candidates.append({
+            "symbol": st["symbol"],
+            "sector": st["sector"],
+            "direction": cand_dir,
+            "signal": signal_label,
+            "ltp": st["ltp"],
+            "change_pct": st["change_pct"],
+            "rupee_move": rupee_move,
+            "gap_pct": st["gap_pct"],
+            "rvol": st["rvol"],
+            "vwap": st["vwap"],
+            "above_vwap": st["above_vwap"],
+            "box_days": st["box_days"],
+            "box_hi": st["box_hi"],
+            "box_lo": st["box_lo"],
+            "range_pct": st["range_pct"],
+            "range_vol_ratio": st["range_vol_ratio"],
+            "range_status": st["range_status"],
+            "r1": st["r1"],
+            "s2": st["s2"],
+            "r1_s2_hit": r1_s2_hit,
+            "fut_buildup": st["fut_buildup"],
+            "oi_change_pct": st["oi_change_pct"],
+            "entry_price": entry_px,
+            "stop_loss": sl_px,
+            "target_1": t1_px,
+            "target_2": t2_px,
+            "rr_ratio": "1:1.5 / 1:2.5",
+            "rule_score": score,
+            "reasons": reasons,
+            "sector_avg_pct": sec_info["avg_pct"],
+            "sector_bullish_pct": sec_info["bullish_pct"],
+            "option_contract": None,
+        })
+
+    candidates.sort(key=lambda x: (x["rule_score"], abs(x["change_pct"]), x["rvol"]), reverse=True)
+    top5 = candidates[:5]
+
+    return {
+        "ok": True,
+        "target_date": target_date,
+        "is_today": target_date == today_str,
+        "available_dates": avail_dates,
+        "nifty": nifty_info,
+        "timeline_chart": {
+            "timestamps": timestamps,
+            "nifty_series": nifty_series,
+            "sector_series": sector_series,
+            "source": "snapshots" if snap_used else "5m_candles",
+        },
+        "sectors": sectors_list,
+        "top5_setups": top5,
+    }
+
+
+async def get_sector_pulse_radar(target_date: str | None = None, include_options: bool = True) -> dict[str, Any]:
+    res = await asyncio.to_thread(_compute_sector_pulse_sync, target_date)
+    if not res.get("ok"):
+        return res
+
+    # Enrich Top-5 with live ATM/ITM Option Contract only when viewing today
+    if include_options and res.get("is_today") and res.get("top5_setups"):
+        from app.dhan_client import dhan
+
+        async def _fetch_opt(item: dict[str, Any]) -> None:
+            try:
+                oc = await asyncio.wait_for(dhan.get_option_chain(item["symbol"]), timeout=3.0)
+                if not isinstance(oc, dict):
+                    return
+                opt_type = "CE" if item["direction"] == "LONG" else "PE"
+                strikes = oc.get("strikes") or oc.get("chain") or []
+                ltp = float(item["ltp"])
+                best = None
+                best_dist = 1e18
+                for row in strikes:
+                    sk = float(row.get("strike") or 0)
+                    if sk <= 0:
+                        continue
+                    leg = row.get(opt_type.lower()) or row.get(opt_type) or {}
+                    opt_ltp = float(leg.get("ltp") or leg.get("last_price") or 0)
+                    if opt_ltp <= 0:
+                        continue
+                    dist = abs(sk - ltp)
+                    if dist < best_dist:
+                        best_dist = dist
+                        bid = float(leg.get("bid") or 0)
+                        ask = float(leg.get("ask") or 0)
+                        spread_pct = round((ask - bid) / max(0.05, opt_ltp) * 100.0, 2) if (bid > 0 and ask > 0) else None
+                        best = {
+                            "option_type": opt_type,
+                            "strike": sk,
+                            "expiry": oc.get("expiry") or "",
+                            "ltp": round(opt_ltp, 2),
+                            "oi": int(leg.get("oi") or 0),
+                            "volume": int(leg.get("volume") or 0),
+                            "iv": round(float(leg.get("iv") or 0), 2),
+                            "bid": bid,
+                            "ask": ask,
+                            "spread_pct": spread_pct,
+                            "lot_size": int(oc.get("lot_size") or 0),
+                            "source": oc.get("source") or "LIVE",
+                        }
+                if best:
+                    item["option_contract"] = best
+            except Exception:
+                pass
+
+        await asyncio.gather(*[_fetch_opt(it) for it in res["top5_setups"]], return_exceptions=True)
+
+    return res
