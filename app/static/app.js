@@ -2635,11 +2635,8 @@
             <div class="sp-drawer">
               ${(sec.stocks || []).map((st) => `
                 <div class="sp-drawer-row" data-sym="${escapeHtml(st.symbol)}">
-                  <div>
-                    <strong>${escapeHtml(st.symbol)}</strong>
-                    <span class="sector-pill">${escapeHtml(st.sector)}</span>
-                  </div>
-                  <div style="text-align:right;">
+                  <div><strong>${escapeHtml(st.symbol)}</strong></div>
+                  <div style="text-align:right;white-space:nowrap;">
                     <span style="color:${st.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;">${st.change_pct >= 0 ? '+' : ''}${st.change_pct}%</span>
                     <span class="muted"> · ₹${st.ltp} · ${st.rvol}x</span>
                   </div>
