@@ -623,11 +623,11 @@ async def get_sector_pulse_radar(target_date: str | None = None, include_options
 
     # Enrich Top-10 with live ATM/ITM Option Contract only when viewing today
     if include_options and res.get("is_today") and res.get("top10_setups"):
-        from app.dhan_client import dhan
+        from app.dhan_client import dhan_client
 
         async def _fetch_opt(item: dict[str, Any]) -> None:
             try:
-                oc = await asyncio.wait_for(dhan.get_option_chain(item["symbol"]), timeout=3.0)
+                oc = await asyncio.wait_for(dhan_client.get_option_chain(item["symbol"]), timeout=3.0)
                 if not isinstance(oc, dict):
                     return
                 opt_type = "CE" if item["direction"] == "LONG" else "PE"

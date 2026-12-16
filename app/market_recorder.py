@@ -29,11 +29,7 @@ async def fetch_and_save_nifty50_candles() -> Dict[str, Any]:
     auth = await dhan_client.check_auth()
     if auth.get("connected"):
         try:
-            headers = {
-                "access-token": dhan_client.access_token,
-                "client-id": dhan_client.client_id,
-                "Content-Type": "application/json",
-            }
+            headers = dhan_client._headers()
             payload = {
                 "securityId": "13",
                 "exchangeSegment": "IDX_I",
@@ -155,7 +151,7 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
     hhmm = snap_dt.strftime("%H:%M")
 
     nifty = await asyncio.to_thread(_compute_nifty_regime)
-    momentum = db.get_live_momentum(limit=250)
+    momentum = db.get_live_momentum()[:250]
     if not momentum:
         return {"ok": False, "reason": "no_live_momentum"}
 
