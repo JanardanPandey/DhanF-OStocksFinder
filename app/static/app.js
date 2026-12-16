@@ -2538,6 +2538,66 @@
         });
       }
     }
+
+    // Coil Watchlist (D-1 Coil Live Breakouts + Tomorrow Pre-Market Watchlist) in-place toggle
+    const coilBo = data.coil_today_breakouts || [];
+    const coilTm = data.coil_tomorrow_watchlist || [];
+    const coilCntEl = document.getElementById('sp-coil-cnt');
+    if (coilCntEl) coilCntEl.textContent = String(coilBo.length + coilTm.length);
+    const coilWrap = document.getElementById('sp-coil-wrap');
+    if (coilWrap) {
+      const boHtml = coilBo.length
+        ? `
+          <h4 style="margin:0.35rem 0;font-size:0.86rem;">⚡ Today's D-1 Coil Breakouts (${coilBo.length}) — Yesterday NR≤0.85 &amp; Vol≤0.85 → Today PDH/PDL+VWAP</h4>
+          <table class="data-table" style="margin-bottom:0.9rem;">
+            <thead><tr><th>Stock &amp; Sector</th><th>Signal</th><th>LTP / %</th><th>D-1 Coil (NR / Vol)</th><th>PDH / PDL</th><th>OI Buildup</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${coilBo.map((c) => `
+                <tr class="sp-coil-row" data-sym="${escapeHtml(c.symbol)}" style="cursor:pointer;">
+                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span></td>
+                  <td><span class="badge ${c.direction === 'LONG' ? 'tag-long' : 'tag-short'}">${c.direction === 'LONG' ? 'BUY CE' : 'BUY PE'}</span></td>
+                  <td>₹${c.ltp} <strong style="color:${c.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};">(${c.change_pct >= 0 ? '+' : ''}${c.change_pct}%)</strong></td>
+                  <td>NR ${c.y_nr_ratio}x · Vol ${c.y_vol_ratio}x</td>
+                  <td class="muted">PDH ₹${c.pdh} / PDL ₹${c.pdl}</td>
+                  <td>${escapeHtml((c.fut_buildup || 'NEUTRAL').replace('_', ' '))}</td>
+                  <td><button type="button" class="btn btn-sm sp-coil-ch">📊</button> <button type="button" class="btn btn-sm sp-coil-oc">⛓️</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `
+        : '<p class="muted" style="margin:0.35rem 0 0.7rem;">No D-1 Coil PDH/PDL breakouts triggered yet in this session.</p>';
+
+      const tmHtml = coilTm.length
+        ? `
+          <h4 style="margin:0.35rem 0;font-size:0.86rem;">🧲 Pre-Market Coil Watchlist for Next Session (${coilTm.length}) — Tightest NR≤0.85 &amp; Vol≤0.85</h4>
+          <table class="data-table">
+            <thead><tr><th>Stock &amp; Sector</th><th>Close / %</th><th>Today NR Ratio</th><th>Today Vol Ratio</th><th>Watch Above (PDH)</th><th>Watch Below (PDL)</th><th>Chart</th></tr></thead>
+            <tbody>
+              ${coilTm.map((c) => `
+                <tr class="sp-coil-row" data-sym="${escapeHtml(c.symbol)}" style="cursor:pointer;">
+                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span></td>
+                  <td>₹${c.ltp} (${c.change_pct >= 0 ? '+' : ''}${c.change_pct}%)</td>
+                  <td><span class="badge tag-long">${c.cur_nr_ratio}x</span></td>
+                  <td><span class="badge tag-long">${c.cur_vol_ratio}x</span></td>
+                  <td style="color:var(--bull-text);font-weight:700;">₹${c.watch_above_pdh}</td>
+                  <td style="color:var(--bear-text);font-weight:700;">₹${c.watch_below_pdl}</td>
+                  <td><button type="button" class="btn btn-sm sp-coil-ch">📊</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `
+        : '<p class="muted">No stocks met NR≤0.85 &amp; Vol≤0.85 coil criteria today.</p>';
+
+      coilWrap.innerHTML = boHtml + tmHtml;
+      coilWrap.querySelectorAll('.sp-coil-row').forEach((tr) => {
+        const sym = tr.getAttribute('data-sym');
+        tr.querySelector('.sp-coil-ch')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(sym, '5m', null); });
+        tr.querySelector('.sp-coil-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(sym); });
+        tr.addEventListener('click', () => openChartModal(sym, '5m', null));
+      });
+    }
   }
 
   async function loadSectorPulseRadar(explicitDate = null) {
@@ -3005,6 +3065,27 @@
         btn.disabled = false;
         btn.textContent = 'Refresh OB';
       }
+    });
+
+    // In-place toggle between Top-10 Aligned and Coil Watchlist (zero extra scrolling)
+    const btnTop10 = document.getElementById('sp-mode-top10');
+    const btnCoil = document.getElementById('sp-mode-coil');
+    const wrapTop10 = document.getElementById('sp-top10-wrap');
+    const wrapCoil = document.getElementById('sp-coil-wrap');
+    const hintEl = document.getElementById('sp-table-hint');
+    btnTop10?.addEventListener('click', () => {
+      btnTop10.classList.add('btn-primary');
+      btnCoil?.classList.remove('btn-primary');
+      if (wrapTop10) wrapTop10.hidden = false;
+      if (wrapCoil) wrapCoil.hidden = true;
+      if (hintEl) hintEl.textContent = 'Low-gap prioritized · High-gap penalized to lower rank · Click row for Chart';
+    });
+    btnCoil?.addEventListener('click', () => {
+      btnCoil.classList.add('btn-primary');
+      btnTop10?.classList.remove('btn-primary');
+      if (wrapTop10) wrapTop10.hidden = true;
+      if (wrapCoil) wrapCoil.hidden = false;
+      if (hintEl) hintEl.textContent = 'Pre-Market Coil (NR≤0.85 & Vol≤0.85) + Next-Day PDH/PDL Breakouts';
     });
   }
 

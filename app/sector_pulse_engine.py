@@ -231,12 +231,42 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
 
         oi_info = fut_oi_map.get(sym, {"buildup": "NEUTRAL", "oi_change_pct": 0.0, "fut_px_chg_pct": 0.0})
 
+        # Coil Watchlist Metrics (NR <= 0.85x & Vol <= 0.85x vs 10D avg)
+        pdh = float(prev_day["high"])
+        pdl = float(prev_day["low"])
+        p10_prev = prior.iloc[-11:-1] if len(prior) >= 11 else prior.iloc[:-1]
+        if not p10_prev.empty:
+            p10_vol = float(p10_prev["volume"].mean()) or 1.0
+            p10_rng = float(((p10_prev["high"] - p10_prev["low"]) / p10_prev["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+            prev_rng_pct = (pdh - pdl) / max(0.01, prev_close) * 100.0
+            y_nr_ratio = round(prev_rng_pct / p10_rng, 2)
+            y_vol_ratio = round(float(prev_day["volume"]) / p10_vol, 2)
+            is_prev_coil = bool(y_nr_ratio <= 0.85 and y_vol_ratio <= 0.85)
+        else:
+            y_nr_ratio, y_vol_ratio, is_prev_coil = 1.0, 1.0, False
+
+        p10_cur = prior.tail(10)
+        p10_cur_vol = float(p10_cur["volume"].mean()) or 1.0
+        p10_cur_rng = float(((p10_cur["high"] - p10_cur["low"]) / p10_cur["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+        cur_rng_pct = (t_high - t_low) / max(0.01, t_close) * 100.0
+        cur_nr_ratio = round(cur_rng_pct / p10_cur_rng, 2)
+        cur_vol_ratio = round(t_vol / p10_cur_vol, 2)
+        is_today_coil = bool(cur_nr_ratio <= 0.85 and cur_vol_ratio <= 0.85)
+
         item = {
             "symbol": sym,
             "sector": sec,
             "ltp": round(t_close, 2),
             "open": round(t_open, 2),
             "prev_close": round(prev_close, 2),
+            "pdh": round(pdh, 2),
+            "pdl": round(pdl, 2),
+            "y_nr_ratio": y_nr_ratio,
+            "y_vol_ratio": y_vol_ratio,
+            "is_prev_coil": is_prev_coil,
+            "cur_nr_ratio": cur_nr_ratio,
+            "cur_vol_ratio": cur_vol_ratio,
+            "is_today_coil": is_today_coil,
             "high": round(t_high, 2),
             "low": round(t_low, 2),
             "vwap": round(vwap, 2),
@@ -597,6 +627,50 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
     )
     top10 = candidates[:10]
 
+    # 6. Coil Watchlist: (A) D-1 Coil stocks breaking out today & (B) Today's Coil stocks for tomorrow
+    coil_today_breakouts: list[dict[str, Any]] = []
+    coil_tomorrow_watchlist: list[dict[str, Any]] = []
+    for st in stock_rows:
+        if st.get("is_prev_coil") and abs(st["gap_pct"]) <= 1.5:
+            bo_dir = None
+            if st["ltp"] > st["pdh"] and st["above_vwap"]:
+                bo_dir = "LONG"
+            elif st["ltp"] < st["pdl"] and not st["above_vwap"]:
+                bo_dir = "SHORT"
+            if bo_dir:
+                sec_i = sector_dir_map.get(st["sector"], {})
+                coil_today_breakouts.append({
+                    "symbol": st["symbol"],
+                    "sector": st["sector"],
+                    "direction": bo_dir,
+                    "ltp": st["ltp"],
+                    "change_pct": st["change_pct"],
+                    "gap_pct": st["gap_pct"],
+                    "rvol": st["rvol"],
+                    "pdh": st["pdh"],
+                    "pdl": st["pdl"],
+                    "y_nr_ratio": st["y_nr_ratio"],
+                    "y_vol_ratio": st["y_vol_ratio"],
+                    "sector_avg_pct": sec_i.get("avg_pct", 0.0),
+                    "fut_buildup": st["fut_buildup"],
+                })
+        if st.get("is_today_coil"):
+            coil_tomorrow_watchlist.append({
+                "symbol": st["symbol"],
+                "sector": st["sector"],
+                "ltp": st["ltp"],
+                "change_pct": st["change_pct"],
+                "cur_nr_ratio": st["cur_nr_ratio"],
+                "cur_vol_ratio": st["cur_vol_ratio"],
+                "coil_tightness": round(st["cur_nr_ratio"] * st["cur_vol_ratio"], 3),
+                "watch_above_pdh": st["high"],
+                "watch_below_pdl": st["low"],
+                "vwap": st["vwap"],
+            })
+
+    coil_today_breakouts.sort(key=lambda x: abs(x["change_pct"]), reverse=True)
+    coil_tomorrow_watchlist.sort(key=lambda x: x["coil_tightness"])
+
     return {
         "ok": True,
         "target_date": target_date,
@@ -613,6 +687,8 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         "top2_aligned_sectors": top2_sector_names,
         "top10_setups": top10,
         "top5_setups": top10[:5],
+        "coil_today_breakouts": coil_today_breakouts[:15],
+        "coil_tomorrow_watchlist": coil_tomorrow_watchlist[:15],
     }
 
 

@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector12" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector13" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector12" defer></script>
+  <script src="/static/app.js?v=20261216_sector13" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -679,13 +679,15 @@
 
             <div style="margin-top:1.1rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;">
-                <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-                  <h3 style="margin:0;font-size:0.98rem;">🎯 Top-10 Stocks from Top 2 Aligned Sectors</h3>
+                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                  <button type="button" id="sp-mode-top10" class="btn btn-sm btn-primary">🎯 Top-10 Aligned</button>
+                  <button type="button" id="sp-mode-coil" class="btn btn-sm">🧲 Coil Watchlist &amp; BO (<span id="sp-coil-cnt">0</span>)</button>
                   <span id="sp-top2-badges" style="display:inline-flex;gap:0.35rem;flex-wrap:wrap;"></span>
                 </div>
-                <span class="muted" style="font-size:0.74rem;">Low-gap prioritized · High-gap penalized to lower rank · Click row for Chart</span>
+                <span id="sp-table-hint" class="muted" style="font-size:0.74rem;">Low-gap prioritized · High-gap penalized to lower rank · Click row for Chart</span>
               </div>
               <div id="sp-top10-wrap" class="sp-top5-wrap"></div>
+              <div id="sp-coil-wrap" class="sp-top5-wrap" hidden></div>
             </div>
           </div>
         </div>
