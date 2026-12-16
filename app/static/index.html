@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector11" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector12" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector11" defer></script>
+  <script src="/static/app.js?v=20261216_sector12" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -658,107 +658,8 @@
               </div>
             </div>
 
-            <!-- SECTOR SCOPE • ACTIVE (Single-Line Vertical Pill Bar Chart: Bullish Left | Bearish Right) -->
-            <div class="tf-sector-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
-                <div>
-                  <strong style="font-size:0.92rem;">SECTOR SCOPE</strong>
-                  <span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;font-size:0.68rem;margin-left:4px;">● ACTIVE</span>
-                  <span class="muted" style="font-size:0.74rem;margin-left:0.5rem;">Bullish Left (Blue ↑) · Bearish Right (Red ↓) · Click any bar for Sector Stocks</span>
-                </div>
-                <button type="button" id="tf-sector-reset" class="btn btn-sm" style="padding:2px 9px;font-size:0.72rem;">All Sectors</button>
-              </div>
-              <div id="tf-sector-vbar" class="tf-vbar-wrap"></div>
-            </div>
-
-            <!-- Sector Drilldown Card (Exact TradeFinder Sector Table + Advance/Decline Breadth Bar) -->
-            <div id="tf-sector-drilldown" class="tf-drilldown-card" hidden>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;">
-                <div>
-                  <strong id="tf-drill-title" style="font-size:0.95rem;">SECTOR</strong>
-                  <span class="badge tag-long" style="margin-left:6px;font-size:0.68rem;">LIVE</span>
-                </div>
-                <button type="button" id="tf-drill-close" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;">Close ✕</button>
-              </div>
-              <div class="tf-ad-bar"><div id="tf-drill-ad-fill" class="tf-ad-fill" style="width:50%"></div></div>
-              <div id="tf-drill-ad-text" style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:0.6rem;"></div>
-              <div class="table-wrapper" style="max-height:300px;overflow:auto;">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th>Symbol</th>
-                      <th>CMP / VWAP</th>
-                      <th>%</th>
-                      <th>R Fact ⌄</th>
-                      <th>Liquidity</th>
-                      <th>Signal</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody id="tf-drill-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-
-            <!-- Market Pulse: BREAKOUT BEACON (Left) + INTRADAY BOOST (Right) -->
-            <div class="tf-pulse-grid" style="grid-template-columns: 1fr 1fr;">
-              <div class="board-col" style="border-top:3px solid #38bdf8;">
-                <div class="board-col-header">
-                  <h3 style="color:#f3f4f6;">📡 BREAKOUT BEACON <span class="badge" style="background:rgba(239,68,68,0.2);color:#f87171;font-size:0.66rem;margin-left:4px;">LIVE</span></h3>
-                  <span id="tf-beacon-cnt" class="badge badge-retest">0</span>
-                </div>
-                <div class="table-wrapper" style="max-height:420px;overflow:auto;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Signal</th>
-                        <th>Symbol</th>
-                        <th>%</th>
-                        <th>R.Fac</th>
-                        <th>Time</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="tf-beacon-tbody"></tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div class="board-col" style="border-top:3px solid #10b981;">
-                <div class="board-col-header">
-                  <h3 style="color:#f3f4f6;">⚡ INTRADAY BOOST <span class="badge" style="background:rgba(239,68,68,0.2);color:#f87171;font-size:0.66rem;margin-left:4px;">TOP 10</span></h3>
-                  <span id="tf-boost-cnt" class="badge badge-ai-a-plus">0</span>
-                </div>
-                <div class="table-wrapper" style="max-height:420px;overflow:auto;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Symbol</th>
-                        <th>%</th>
-                        <th>R.Fac ⌄</th>
-                        <th>Streak</th>
-                        <th>Signal</th>
-                        <th>Outcome</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="tf-boost-tbody"></tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- MERGED SECTOR PULSE: NIFTY 50 + SECTOR CHARTS + TOP-10 ALIGNED + RIGHT-SIDE DRAWER -->
-          <div class="card" style="margin-top:1rem;">
-            <div class="card-header">
-              <div>
-                <h2 style="margin:0;">📊 Sector Pulse &amp; Top-10 Aligned Range Breakouts</h2>
-                <p class="muted">Nifty 50 + Individual Sector 15m Trends · Top-2 Aligned Sectors · Low-Gap Multi-Day Box + Heavy Volume + R1/S2 + OI Buildup</p>
-              </div>
-            </div>
-
-            <div id="sp-market-banner" class="sp-market-banner">
+            <!-- SECTOR PULSE & TOP-10 ALIGNED RANGE BREAKOUTS (Replaces Sector Scope & Beacon/Boost Tables) -->
+            <div id="sp-market-banner" class="sp-market-banner" style="margin-top:0.85rem;">
               <div class="muted">Loading Nifty 50 &amp; F&amp;O market breadth...</div>
             </div>
 
