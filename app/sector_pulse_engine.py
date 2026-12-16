@@ -41,7 +41,6 @@ def _load_universe_5m_window(target_date: str, lookback_days: int = 22) -> pd.Da
             SELECT symbol, ts, open, high, low, close, volume
             FROM candles
             WHERE timeframe = '5m' AND ts BETWEEN ? AND ?
-            ORDER BY symbol, ts
             """,
             (start_ts, end_ts),
         ).fetchall()
@@ -977,5 +976,16 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
     }
 
 
+_COIL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
 async def get_coil_radar(target_date: str | None = None) -> dict[str, Any]:
-    return await asyncio.to_thread(_compute_coil_radar_sync, target_date)
+    import time as _time
+    key = target_date or "__latest__"
+    cached = _COIL_CACHE.get(key)
+    if cached and (_time.monotonic() - cached[0]) < 60.0:
+        return cached[1]
+    res = await asyncio.to_thread(_compute_coil_radar_sync, target_date)
+    if res.get("ok"):
+        _COIL_CACHE[key] = (_time.monotonic(), res)
+    return res
