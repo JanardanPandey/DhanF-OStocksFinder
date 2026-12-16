@@ -231,19 +231,30 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
 
         oi_info = fut_oi_map.get(sym, {"buildup": "NEUTRAL", "oi_change_pct": 0.0, "fut_px_chg_pct": 0.0})
 
-        # Coil Watchlist Metrics (NR <= 0.85x & Vol <= 0.85x vs 10D avg)
+        # Coil Watchlist Metrics (NR <= 0.85x & Vol <= 0.85x vs 10D avg) + 1D/2D/3D streak
         pdh = float(prev_day["high"])
         pdl = float(prev_day["low"])
-        p10_prev = prior.iloc[-11:-1] if len(prior) >= 11 else prior.iloc[:-1]
-        if not p10_prev.empty:
-            p10_vol = float(p10_prev["volume"].mean()) or 1.0
-            p10_rng = float(((p10_prev["high"] - p10_prev["low"]) / p10_prev["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
-            prev_rng_pct = (pdh - pdl) / max(0.01, prev_close) * 100.0
-            y_nr_ratio = round(prev_rng_pct / p10_rng, 2)
-            y_vol_ratio = round(float(prev_day["volume"]) / p10_vol, 2)
-            is_prev_coil = bool(y_nr_ratio <= 0.85 and y_vol_ratio <= 0.85)
-        else:
-            y_nr_ratio, y_vol_ratio, is_prev_coil = 1.0, 1.0, False
+
+        def _is_prior_coil(offset_from_end: int) -> tuple[bool, float, float]:
+            # offset_from_end=1 -> D-1, 2 -> D-2, 3 -> D-3
+            if len(prior) < offset_from_end + 2:
+                return False, 1.0, 1.0
+            row = prior.iloc[-offset_from_end]
+            win10 = prior.iloc[max(0, len(prior) - offset_from_end - 10) : len(prior) - offset_from_end]
+            if win10.empty:
+                return False, 1.0, 1.0
+            wv = float(win10["volume"].mean()) or 1.0
+            wr = float(((win10["high"] - win10["low"]) / win10["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+            r_pct = (float(row["high"]) - float(row["low"])) / max(0.01, float(row["close"])) * 100.0
+            nr_r = round(r_pct / wr, 2)
+            vr_r = round(float(row["volume"]) / wv, 2)
+            return bool(nr_r <= 0.85 and vr_r <= 0.85), nr_r, vr_r
+
+        c_d1, y_nr_ratio, y_vol_ratio = _is_prior_coil(1)
+        c_d2, _, _ = _is_prior_coil(2)
+        c_d3, _, _ = _is_prior_coil(3)
+        prev_coil_days = 3 if (c_d1 and c_d2 and c_d3) else (2 if (c_d1 and c_d2) else (1 if c_d1 else 0))
+        is_prev_coil = prev_coil_days >= 1
 
         p10_cur = prior.tail(10)
         p10_cur_vol = float(p10_cur["volume"].mean()) or 1.0
@@ -252,6 +263,7 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         cur_nr_ratio = round(cur_rng_pct / p10_cur_rng, 2)
         cur_vol_ratio = round(t_vol / p10_cur_vol, 2)
         is_today_coil = bool(cur_nr_ratio <= 0.85 and cur_vol_ratio <= 0.85)
+        cur_coil_days = (3 if (is_today_coil and c_d1 and c_d2) else (2 if (is_today_coil and c_d1) else (1 if is_today_coil else 0)))
 
         item = {
             "symbol": sym,
@@ -263,9 +275,11 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
             "pdl": round(pdl, 2),
             "y_nr_ratio": y_nr_ratio,
             "y_vol_ratio": y_vol_ratio,
+            "prev_coil_days": prev_coil_days,
             "is_prev_coil": is_prev_coil,
             "cur_nr_ratio": cur_nr_ratio,
             "cur_vol_ratio": cur_vol_ratio,
+            "cur_coil_days": cur_coil_days,
             "is_today_coil": is_today_coil,
             "high": round(t_high, 2),
             "low": round(t_low, 2),
@@ -651,6 +665,7 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
                     "pdl": st["pdl"],
                     "y_nr_ratio": st["y_nr_ratio"],
                     "y_vol_ratio": st["y_vol_ratio"],
+                    "coil_days": st["prev_coil_days"],
                     "sector_avg_pct": sec_i.get("avg_pct", 0.0),
                     "fut_buildup": st["fut_buildup"],
                 })
@@ -662,14 +677,15 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
                 "change_pct": st["change_pct"],
                 "cur_nr_ratio": st["cur_nr_ratio"],
                 "cur_vol_ratio": st["cur_vol_ratio"],
+                "coil_days": st["cur_coil_days"],
                 "coil_tightness": round(st["cur_nr_ratio"] * st["cur_vol_ratio"], 3),
                 "watch_above_pdh": st["high"],
                 "watch_below_pdl": st["low"],
                 "vwap": st["vwap"],
             })
 
-    coil_today_breakouts.sort(key=lambda x: abs(x["change_pct"]), reverse=True)
-    coil_tomorrow_watchlist.sort(key=lambda x: x["coil_tightness"])
+    coil_today_breakouts.sort(key=lambda x: (x["coil_days"], abs(x["change_pct"])), reverse=True)
+    coil_tomorrow_watchlist.sort(key=lambda x: (-x["coil_days"], x["coil_tightness"]))
 
     return {
         "ok": True,

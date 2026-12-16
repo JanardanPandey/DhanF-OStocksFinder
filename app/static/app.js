@@ -2554,7 +2554,7 @@
             <tbody>
               ${coilBo.map((c) => `
                 <tr class="sp-coil-row" data-sym="${escapeHtml(c.symbol)}" style="cursor:pointer;">
-                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span></td>
+                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span> ${c.coil_days >= 3 ? '<span class="badge tag-long" style="font-size:0.62rem;">💎 3D COIL</span>' : (c.coil_days === 2 ? '<span class="badge tag-long" style="font-size:0.62rem;">🔥 2D COIL</span>' : '')}</td>
                   <td><span class="badge ${c.direction === 'LONG' ? 'tag-long' : 'tag-short'}">${c.direction === 'LONG' ? 'BUY CE' : 'BUY PE'}</span></td>
                   <td>₹${c.ltp} <strong style="color:${c.change_pct >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};">(${c.change_pct >= 0 ? '+' : ''}${c.change_pct}%)</strong></td>
                   <td>NR ${c.y_nr_ratio}x · Vol ${c.y_vol_ratio}x</td>
@@ -2576,7 +2576,7 @@
             <tbody>
               ${coilTm.map((c) => `
                 <tr class="sp-coil-row" data-sym="${escapeHtml(c.symbol)}" style="cursor:pointer;">
-                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span></td>
+                  <td><strong>${escapeHtml(c.symbol)}</strong> <span class="sector-pill">${escapeHtml(c.sector)}</span> ${c.coil_days >= 3 ? '<span class="badge tag-long" style="font-size:0.62rem;">💎 3D COIL</span>' : (c.coil_days === 2 ? '<span class="badge tag-long" style="font-size:0.62rem;">🔥 2D COIL</span>' : '')}</td>
                   <td>₹${c.ltp} (${c.change_pct >= 0 ? '+' : ''}${c.change_pct}%)</td>
                   <td><span class="badge tag-long">${c.cur_nr_ratio}x</span></td>
                   <td><span class="badge tag-long">${c.cur_vol_ratio}x</span></td>
