@@ -225,4 +225,91 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
             pass
         await asyncio.sleep(0.25)
 
-    return {"ok": True, "hhmm": hhmm, "sectors": len(sector_moves), "oc_saved": oc_saved, "nifty_regime": nifty["nifty_regime"]}
+    spurts_saved = await asyncio.to_thread(save_nse_oi_spurts_snapshot_sync, trade_date, snap_ts, hhmm)
+    return {"ok": True, "hhmm": hhmm, "sectors": len(sector_moves), "oc_saved": oc_saved, "spurts_saved": spurts_saved, "nifty_regime": nifty["nifty_regime"]}
+
+
+_OI_SPURT_CACHE: tuple[float, Dict[str, Dict[str, float]]] | None = None
+
+
+def fetch_live_nse_oi_spurts_sync() -> Dict[str, Dict[str, float]]:
+    """Fetch NSE live-analysis-oi-spurts-underlyings with 120s cache."""
+    import time as _time
+    global _OI_SPURT_CACHE
+    now_m = _time.monotonic()
+    if _OI_SPURT_CACHE and (now_m - _OI_SPURT_CACHE[0]) < 120.0:
+        return _OI_SPURT_CACHE[1]
+
+    out: Dict[str, Dict[str, float]] = {}
+    try:
+        import requests
+        sess = requests.Session()
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": "https://www.nseindia.com/market-data/oi-spurts",
+        }
+        sess.get("https://www.nseindia.com", headers=headers, timeout=6)
+        resp = sess.get("https://www.nseindia.com/api/live-analysis-oi-spurts-underlyings", headers=headers, timeout=8)
+        if resp.ok:
+            for item in (resp.json().get("data") or []):
+                sym = str(item.get("symbol") or "").upper().strip()
+                if not sym:
+                    continue
+                out[sym] = {
+                    "oi_spurt_pct": round(float(item.get("avgInOI") or 0.0), 2),
+                    "total_turnover": round(float(item.get("total") or 0.0), 2),
+                    "underlying_value": round(float(item.get("underlyingValue") or 0.0), 2),
+                }
+            if out:
+                _OI_SPURT_CACHE = (now_m, out)
+    except Exception:
+        pass
+    return out
+
+
+def save_nse_oi_spurts_snapshot_sync(trade_date: str, snap_ts: int, hhmm: str) -> int:
+    data = fetch_live_nse_oi_spurts_sync()
+    if not data:
+        return 0
+    saved = 0
+    try:
+        with db.connect() as conn:
+            for sym, vals in data.items():
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO nse_oi_spurts_snapshots
+                    (trade_date, ts, hhmm, symbol, oi_spurt_pct, total_turnover, underlying_value)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (trade_date, snap_ts, hhmm, sym, vals["oi_spurt_pct"], vals["total_turnover"], vals["underlying_value"]),
+                )
+                saved += 1
+            conn.commit()
+    except Exception:
+        pass
+    return saved
+
+
+def get_oi_spurts_map_sync(target_date: str) -> Dict[str, Dict[str, float]]:
+    """Return latest OI Spurt % per symbol from DB snapshots, falling back to live NSE if today."""
+    out: Dict[str, Dict[str, float]] = {}
+    try:
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, oi_spurt_pct, total_turnover, underlying_value "
+                "FROM nse_oi_spurts_snapshots WHERE trade_date = ? ORDER BY ts ASC",
+                (target_date,),
+            ).fetchall()
+        for r in rows:
+            out[str(r["symbol"]).upper()] = {
+                "oi_spurt_pct": round(float(r["oi_spurt_pct"] or 0.0), 2),
+                "total_turnover": round(float(r["total_turnover"] or 0.0), 2),
+                "underlying_value": round(float(r["underlying_value"] or 0.0), 2),
+            }
+    except Exception:
+        pass
+    if not out and target_date == datetime.datetime.now(TZ_IST).date().isoformat():
+        out = fetch_live_nse_oi_spurts_sync()
+    return out

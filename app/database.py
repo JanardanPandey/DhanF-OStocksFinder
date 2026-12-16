@@ -293,6 +293,17 @@ class Database:
                     green_open_pct REAL NOT NULL DEFAULT 50.0,
                     PRIMARY KEY (ts)
                 );
+
+                CREATE TABLE IF NOT EXISTS nse_oi_spurts_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    oi_spurt_pct REAL NOT NULL DEFAULT 0.0,
+                    total_turnover REAL NOT NULL DEFAULT 0.0,
+                    underlying_value REAL NOT NULL DEFAULT 0.0,
+                    PRIMARY KEY (ts, symbol)
+                );
                 """
             )
             try:

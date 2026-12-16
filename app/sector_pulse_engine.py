@@ -101,6 +101,9 @@ def _load_futures_oi_map(target_date: str) -> dict[str, dict[str, Any]]:
             }
     except Exception:
         pass
+
+    from app.market_recorder import get_oi_spurts_map_sync
+    spurt_map = get_oi_spurts_map_sync(target_date)
     return out
 
 
@@ -148,7 +151,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         target_date = latest_d
         today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
 
+    from app.market_recorder import get_oi_spurts_map_sync
     fut_oi_map = _load_futures_oi_map(target_date)
+    spurt_map = get_oi_spurts_map_sync(target_date)
 
     # 1. Per-stock metrics (today intraday + multi-day box + R1/S2 + range volume)
     stock_rows: list[dict[str, Any]] = []
@@ -441,6 +446,9 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
                     sector_series[sec] = arr
     except Exception:
         pass
+
+    from app.market_recorder import get_oi_spurts_map_sync
+    spurt_map = get_oi_spurts_map_sync(target_date)
 
     if not snap_used and timestamps:
         # Build 15m series cleanly from 5m candles
@@ -808,7 +816,9 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
         target_date = sorted(df_stocks["trade_date"].unique())[-1]
         today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
 
+    from app.market_recorder import get_oi_spurts_map_sync
     fut_oi_map = _load_futures_oi_map(target_date)
+    spurt_map = get_oi_spurts_map_sync(target_date)
     prior_by_sym = {sym: grp.tail(20) for sym, grp in daily_df[daily_df["trade_date"] < target_date].groupby("symbol")}
     today_by_sym = {sym: grp.sort_values("ts").reset_index(drop=True) for sym, grp in today_bars.groupby("symbol")}
 
@@ -928,6 +938,7 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                         "exhaustion_spike": exhaustion_spike,
                         "overextended": overextended,
                         "is_clean": is_clean,
+                        "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
                     })
                     break
 
@@ -1063,6 +1074,9 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
     except Exception:
         pass
 
+    from app.market_recorder import get_oi_spurts_map_sync
+    spurt_map = get_oi_spurts_map_sync(target_date)
+
     signals: list[dict[str, Any]] = []
     for sym, g in today_by_sym.items():
         prior = prior_by_sym.get(sym)
@@ -1184,6 +1198,7 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
                 "ltp": round(t_c, 2),
                 "change_pct": chg_pct,
                 "fut_buildup": oi_info["buildup"],
+                "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
                 "sm_score": sm_score,
                 "outcome": outcome,
                 "outcome_label": out_lbl,
@@ -1227,6 +1242,7 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
                     "ltp": round(t_c, 2),
                     "change_pct": chg_pct,
                     "fut_buildup": oi_info["buildup"],
+                    "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
                     "sm_score": sm_score,
                     "outcome": "WATCH",
                     "outcome_label": f"👀 Coil {coil_days}D ({chg_pct:+.2f}%)",

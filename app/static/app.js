@@ -2650,6 +2650,7 @@
                   <span class="badge ${isL ? 'tag-long' : 'tag-short'}">${escapeHtml(b.signal)}</span>
                   ${b.exhaustion_spike ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Spike ${b.bar_rvol}x</span>` : '<span class="badge tag-long" style="font-size:0.62rem;">✅ Clean</span>'}
                   ${b.overextended ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Ext ${b.ext_pct}%</span>` : ''}
+                  ${Number(b.oi_spurt_pct || 0) >= 3 ? `<span class="badge tag-long" style="font-size:0.62rem;">⚡ OI +${b.oi_spurt_pct}%</span>` : (Number(b.oi_spurt_pct || 0) > 0 ? `<span class="badge" style="font-size:0.62rem;">OI +${b.oi_spurt_pct}%</span>` : '')}
                   <span class="muted" style="font-size:0.7rem;">${escapeHtml((b.fut_buildup || '').replace('_', ' '))}</span>
                 </div>
               </td>
@@ -2763,6 +2764,8 @@
         : `<span class="muted" style="font-size:0.72rem;">${escHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`;
       const clvColor = r.d1_clv >= 0.65 ? 'pos' : (r.d1_clv <= 0.35 ? 'neg' : 'muted');
       const oiTxt = r.fut_buildup && r.fut_buildup !== 'N/A' ? escHtml(r.fut_buildup) : '<span class="muted">—</span>';
+      const spurtPct = Number(r.oi_spurt_pct || 0);
+      const spurtTxt = spurtPct >= 3 ? `<br><span class="badge tag-long" style="font-size:0.64rem;">⚡ OI +${spurtPct}%</span>` : (spurtPct > 0 ? `<br><span class="muted" style="font-size:0.68rem;">OI +${spurtPct}%</span>` : '');
       const outCls = r.outcome === 'TARGET_HIT' ? 'pos' : (r.outcome === 'STOPPED_OUT' ? 'neg' : '');
 
       return `
@@ -2773,7 +2776,7 @@
           <td>${coilBadge}</td>
           <td class="mono"><strong>${r.rvol_day}x</strong><br><span class="muted">₹${r.turnover_cr} Cr</span></td>
           <td class="mono ${clvColor}">${r.d1_clv}</td>
-          <td style="font-size:0.75rem;">${oiTxt}</td>
+          <td style="font-size:0.75rem;">${oiTxt}${spurtTxt}</td>
           <td class="mono"><strong>${r.sm_score}</strong>/100</td>
           <td class="mono" style="font-size:0.78rem;">E: ₹${fmtNum(r.entry_price)}<br><span class="muted">SL: ${fmtNum(r.stop_loss)} · T1: ${fmtNum(r.target_1)}</span></td>
           <td class="${outCls}"><strong>${escHtml(r.outcome_label)}</strong></td>
