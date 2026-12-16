@@ -260,6 +260,12 @@ async def get_coil_radar_api(trade_date: str | None = None) -> dict[str, Any]:
     return await get_coil_radar(target_date=trade_date)
 
 
+@app.get("/api/smart-money/radar")
+async def get_smart_money_radar_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_smart_money_radar
+    return await get_smart_money_radar(target_date=trade_date)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})

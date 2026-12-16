@@ -168,6 +168,9 @@
       if (tab.dataset.panel === 'panel-coil-radar') {
         loadCoilRadar(state.userSelectedCoilDate).catch((err) => toast(err.message));
       }
+      if (tab.dataset.panel === 'panel-smart-money') {
+        loadSmartMoneyRadar(state.userSelectedSmDate).catch((err) => toast(err.message));
+      }
     }
 
     tabs.forEach((tab, idx) => {
@@ -2700,6 +2703,117 @@
     renderCoilRadar(data);
   }
 
+  function renderSmartMoneyRadar(data) {
+    if (!data || !data.ok) return;
+    state.smLastData = data;
+
+    const dateSel = document.getElementById('sm-date-select');
+    if (dateSel && Array.isArray(data.available_dates) && data.available_dates.length) {
+      const cur = data.target_date || data.available_dates[0];
+      dateSel.innerHTML = data.available_dates.map((d) => `<option value="${escHtml(d)}"${d === cur ? ' selected' : ''}>${escHtml(d)}</option>`).join('');
+    }
+
+    const modeFilter = document.getElementById('sm-mode-filter')?.value || 'COIL_ALIGNED';
+    const secOnly = document.getElementById('sm-sec-only')?.checked ?? true;
+
+    let rows = data.signals || [];
+    if (secOnly) rows = rows.filter((r) => r.sec_aligned);
+    if (modeFilter === 'COIL_ALIGNED') {
+      rows = rows.filter((r) => r.is_coil_aligned && (r.mode === 'ACCUMULATION' || r.mode === 'DISTRIBUTION'));
+    } else if (modeFilter !== 'ALL') {
+      rows = rows.filter((r) => r.mode === modeFilter);
+    }
+
+    const smTabCnt = document.getElementById('tab-sm-count');
+    if (smTabCnt) smTabCnt.textContent = String(rows.length);
+
+    const sum = data.summary || {};
+    const setEl = (id, txt) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = txt;
+    };
+    setEl('sm-kpi-total', String(rows.length));
+    setEl('sm-kpi-acc', String(rows.filter((r) => r.mode === 'ACCUMULATION').length));
+    setEl('sm-kpi-dist', String(rows.filter((r) => r.mode === 'DISTRIBUTION').length));
+    setEl('sm-kpi-stealth', String(rows.filter((r) => r.mode === 'STEALTH_BUILD').length));
+    const resRows = rows.filter((r) => r.outcome === 'TARGET_HIT' || r.outcome === 'STOPPED_OUT');
+    const tHits = resRows.filter((r) => r.outcome === 'TARGET_HIT').length;
+    const sHits = resRows.filter((r) => r.outcome === 'STOPPED_OUT').length;
+    const wrPct = resRows.length ? ((tHits / resRows.length) * 100).toFixed(1) : '0.0';
+    setEl('sm-kpi-wr', resRows.length ? `${wrPct}% (${tHits}W / ${sHits}L)` : (sum.resolved ? `${sum.win_rate}% (${sum.target_hits}W / ${sum.sl_hits}L)` : '—'));
+
+    const tbody = document.getElementById('sm-tbody');
+    if (!tbody) return;
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="11" class="muted">No Smart Money footprints match the active filter for this session.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map((r) => {
+      const modeBadge = r.mode === 'ACCUMULATION'
+        ? `<span class="badge tag-long">🟢 ACCUM · ${escHtml(r.signal)}</span>`
+        : (r.mode === 'DISTRIBUTION'
+          ? `<span class="badge tag-short">🔴 DIST · ${escHtml(r.signal)}</span>`
+          : `<span class="badge">👀 STEALTH · ${escHtml(r.signal)}</span>`);
+      const coilBadge = r.coil_days >= 3
+        ? `<span class="badge tag-long">💎 3D</span>`
+        : (r.coil_days === 2 ? `<span class="badge">🔥 2D</span>` : (r.coil_days === 1 ? `<span class="badge">1D</span>` : `<span class="muted">—</span>`));
+      const secTag = r.sec_aligned
+        ? `<span class="pos" style="font-size:0.72rem;font-weight:700;">✓ ${escHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`
+        : `<span class="muted" style="font-size:0.72rem;">${escHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`;
+      const clvColor = r.d1_clv >= 0.65 ? 'pos' : (r.d1_clv <= 0.35 ? 'neg' : 'muted');
+      const oiTxt = r.fut_buildup && r.fut_buildup !== 'N/A' ? escHtml(r.fut_buildup) : '<span class="muted">—</span>';
+      const outCls = r.outcome === 'TARGET_HIT' ? 'pos' : (r.outcome === 'STOPPED_OUT' ? 'neg' : '');
+
+      return `
+        <tr>
+          <td class="mono">${escHtml(r.trigger_time)}</td>
+          <td><strong>${escHtml(r.symbol)}</strong><br>${secTag}</td>
+          <td>${modeBadge}</td>
+          <td>${coilBadge}</td>
+          <td class="mono"><strong>${r.rvol_day}x</strong><br><span class="muted">₹${r.turnover_cr} Cr</span></td>
+          <td class="mono ${clvColor}">${r.d1_clv}</td>
+          <td style="font-size:0.75rem;">${oiTxt}</td>
+          <td class="mono"><strong>${r.sm_score}</strong>/100</td>
+          <td class="mono" style="font-size:0.78rem;">E: ₹${fmtNum(r.entry_price)}<br><span class="muted">SL: ${fmtNum(r.stop_loss)} · T1: ${fmtNum(r.target_1)}</span></td>
+          <td class="${outCls}"><strong>${escHtml(r.outcome_label)}</strong></td>
+          <td>
+            <div class="row-actions" style="gap:0.25rem;">
+              <button type="button" class="btn btn-sm sm-btn-ch" data-sym="${escHtml(r.symbol)}" data-dir="${escHtml(r.direction)}" data-ep="${r.entry_price}" data-sl="${r.stop_loss}" data-t1="${r.target_1}" title="Chart">📊</button>
+              <button type="button" class="btn btn-sm sm-btn-oc" data-sym="${escHtml(r.symbol)}" title="Option Chain">⛓</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('.sm-btn-ch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openChartModal(btn.dataset.sym, '5m', {
+          symbol: btn.dataset.sym,
+          direction: btn.dataset.dir,
+          entry_price: Number(btn.dataset.ep || 0),
+          stop_loss: Number(btn.dataset.sl || 0),
+          target_1: Number(btn.dataset.t1 || 0),
+          target_2: 0,
+          playbook: 'SMART_MONEY',
+        });
+      });
+    });
+    tbody.querySelectorAll('.sm-btn-oc').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openOptionChainModal(btn.dataset.sym);
+      });
+    });
+  }
+
+  async function loadSmartMoneyRadar(explicitDate = null) {
+    const qs = new URLSearchParams();
+    if (explicitDate) qs.set('trade_date', explicitDate);
+    const data = await api(`/api/smart-money/radar?${qs.toString()}`);
+    renderSmartMoneyRadar(data);
+  }
+
   async function loadSectorPulseRadar(explicitDate = null) {
     const qs = new URLSearchParams();
     if (explicitDate) qs.set('trade_date', explicitDate);
@@ -3192,6 +3306,32 @@
         btn.textContent = '↻ Refresh Coil';
       }
     });
+
+    // Smart Money Radar Controls
+    document.getElementById('sm-date-select')?.addEventListener('change', (e) => {
+      state.userSelectedSmDate = e.target.value;
+      loadSmartMoneyRadar(e.target.value).catch((err) => toast(err.message));
+    });
+    document.getElementById('sm-mode-filter')?.addEventListener('change', () => {
+      if (state.smLastData) renderSmartMoneyRadar(state.smLastData);
+    });
+    document.getElementById('sm-sec-only')?.addEventListener('change', () => {
+      if (state.smLastData) renderSmartMoneyRadar(state.smLastData);
+    });
+    document.getElementById('btn-refresh-sm')?.addEventListener('click', async () => {
+      const btn = document.getElementById('btn-refresh-sm');
+      btn.disabled = true;
+      btn.textContent = 'Scanning...';
+      try {
+        await loadSmartMoneyRadar(state.userSelectedSmDate);
+        toast('Smart Money Radar updated');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '↻ Refresh';
+      }
+    });
   }
 
   async function boot() {
@@ -3231,6 +3371,7 @@
       loadOrderBlockRadar(),
       loadSectorPulseRadar(),
       loadCoilRadar(),
+      loadSmartMoneyRadar(),
       loadPortfolio(),
       loadUniverse(),
     ]);

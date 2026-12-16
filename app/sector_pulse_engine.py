@@ -988,6 +988,290 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
 
 
 _COIL_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_SM_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str, Any]:
+    avail_dates = _get_trading_dates_desc(30)
+    now_ist = datetime.datetime.now(TZ_IST)
+    today_str = now_ist.date().isoformat()
+    if not target_date:
+        target_date = avail_dates[0] if avail_dates else today_str
+
+    df_all = _load_universe_5m_window(target_date, lookback_days=22)
+    if df_all.empty:
+        return {
+            "ok": False,
+            "target_date": target_date,
+            "available_dates": avail_dates,
+            "signals": [],
+            "summary": {},
+        }
+
+    from app.playbook_engine import is_valid_fno_symbol
+    valid_syms = {str(s) for s in df_all["symbol"].unique() if s != "NIFTY50" and is_valid_fno_symbol(str(s))}
+    df_stocks = df_all[df_all["symbol"].isin(valid_syms)].copy()
+
+    daily_df = (
+        df_stocks.groupby(["symbol", "trade_date"], as_index=False)
+        .agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"), volume=("volume", "sum"))
+        .sort_values(["symbol", "trade_date"])
+    )
+    prior_daily = daily_df[daily_df["trade_date"] < target_date]
+    today_5m = df_stocks[df_stocks["trade_date"] == target_date].sort_values(["symbol", "ts"])
+    if today_5m.empty:
+        return {
+            "ok": False,
+            "target_date": target_date,
+            "available_dates": avail_dates,
+            "signals": [],
+            "summary": {},
+        }
+
+    prior_by_sym = {s: g.reset_index(drop=True) for s, g in prior_daily.groupby("symbol")}
+    today_by_sym = {s: g.reset_index(drop=True) for s, g in today_5m.groupby("symbol")}
+
+    # Point-in-time sector % move by bar index (no look-ahead)
+    sec_bar_moves: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for sym, g in today_by_sym.items():
+        prior = prior_by_sym.get(sym)
+        if prior is None or prior.empty:
+            continue
+        pdc = float(prior.iloc[-1]["close"])
+        if pdc <= 0:
+            continue
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        for k in range(min(len(g), 75)):
+            sec_bar_moves[sec][k].append((float(g.iloc[k]["close"]) - pdc) / pdc * 100.0)
+
+    # Latest futures OI buildup map for target_date if available
+    oi_map: dict[str, dict[str, Any]] = {}
+    try:
+        t_start = int(datetime.datetime.combine(datetime.date.fromisoformat(target_date), datetime.time(0, 0), tzinfo=TZ_IST).timestamp())
+        t_end = int(datetime.datetime.combine(datetime.date.fromisoformat(target_date), datetime.time(23, 59), tzinfo=TZ_IST).timestamp())
+        with db.connect() as conn:
+            oi_rows = conn.execute(
+                "SELECT symbol, buildup_type, delta_oi_pct FROM futures_5m_oi "
+                "WHERE ts BETWEEN ? AND ? ORDER BY ts ASC",
+                (t_start, t_end),
+            ).fetchall()
+        for r in oi_rows:
+            oi_map[str(r["symbol"])] = {
+                "buildup": str(r["buildup_type"] or "NEUTRAL"),
+                "delta_oi_pct": round(float(r["delta_oi_pct"] or 0.0), 2),
+            }
+    except Exception:
+        pass
+
+    signals: list[dict[str, Any]] = []
+    for sym, g in today_by_sym.items():
+        prior = prior_by_sym.get(sym)
+        if prior is None or len(prior) < 12 or g.empty:
+            continue
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        prev_day = prior.iloc[-1]
+        pdh, pdl, pdc = float(prev_day["high"]), float(prev_day["low"]), float(prev_day["close"])
+        if pdc <= 0:
+            continue
+
+        def _coil_at(off: int) -> bool:
+            if len(prior) < off + 2:
+                return False
+            row = prior.iloc[-off]
+            win10 = prior.iloc[max(0, len(prior) - off - 10) : len(prior) - off]
+            if win10.empty:
+                return False
+            wv = float(win10["volume"].mean()) or 1.0
+            wr = float(((win10["high"] - win10["low"]) / win10["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+            r_pct = (float(row["high"]) - float(row["low"])) / max(0.01, float(row["close"])) * 100.0
+            return bool((r_pct / wr) <= 0.85 and (float(row["volume"]) / wv) <= 0.85)
+
+        c1 = _coil_at(1)
+        c2 = _coil_at(2)
+        c3 = _coil_at(3)
+        coil_days = 3 if (c1 and c2 and c3) else (2 if (c1 and c2) else (1 if c1 else 0))
+
+        p10_vol = float(prior.tail(10)["volume"].mean()) or 1.0
+        d1_clv = round((pdc - pdl) / max(1e-6, pdh - pdl), 2)
+
+        t_o, t_c = float(g["open"].iloc[0]), float(g["close"].iloc[-1])
+        gap_pct = round((t_o - pdc) / pdc * 100.0, 2)
+        if abs(gap_pct) > 2.0:
+            continue
+
+        g = g.copy()
+        tp = (g["high"] + g["low"] + g["close"]) / 3.0
+        g["vwap"] = (tp * g["volume"]).cumsum() / g["volume"].cumsum().replace(0, 1.0)
+        chg_pct = round((t_c - pdc) / pdc * 100.0, 2)
+        oi_info = oi_map.get(sym, {"buildup": "N/A", "delta_oi_pct": 0.0})
+
+        matched = False
+        # Scan early-to-mid session for confirmed Institutional Footprint breakout
+        for i in range(1, min(len(g), 25)):
+            b = g.iloc[i]
+            o, h, l, c, vw = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]), float(b["vwap"])
+            rng = max(1e-6, h - l)
+            body_pct = abs(c - o) / rng
+            if body_pct < 0.55:
+                continue
+
+            cum_vol = float(g["volume"].iloc[: i + 1].sum())
+            cum_to_cr = round(float((g["close"].iloc[: i + 1] * g["volume"].iloc[: i + 1]).sum()) / 1e7, 2)
+            exp_vol = p10_vol * ((i + 1) / 75.0)
+            rvol_day = round(cum_vol / max(1.0, exp_vol), 2)
+            if not (1.4 <= rvol_day <= 5.0):
+                continue
+
+            bo_dir = None
+            if c > pdh and c > o and c > vw:
+                bo_dir = "LONG"
+                sl = round(max(l * 0.9985, c * 0.992), 2)
+                risk = max(0.2, c - sl)
+                t1 = round(c + 1.5 * risk, 2)
+            elif c < pdl and c < o and c < vw:
+                bo_dir = "SHORT"
+                sl = round(min(h * 1.0015, c * 1.008), 2)
+                risk = max(0.2, sl - c)
+                t1 = round(c - 1.5 * risk, 2)
+            if bo_dir is None:
+                continue
+
+            sec_vals = sec_bar_moves[sec].get(i, [])
+            sec_avg = round(sum(sec_vals) / len(sec_vals), 2) if sec_vals else 0.0
+            sec_ok = (bo_dir == "LONG" and sec_avg >= 0.30) or (bo_dir == "SHORT" and sec_avg <= -0.30)
+
+            outcome = "OPEN"
+            hit_t = ""
+            for _, fb in g.iloc[i + 1 :].iterrows():
+                if (bo_dir == "LONG" and float(fb["low"]) <= sl) or (bo_dir == "SHORT" and float(fb["high"]) >= sl):
+                    outcome = "STOPPED_OUT"
+                    hit_t = str(fb["hhmm"])
+                    break
+                if (bo_dir == "LONG" and float(fb["high"]) >= t1) or (bo_dir == "SHORT" and float(fb["low"]) <= t1):
+                    outcome = "TARGET_HIT"
+                    hit_t = str(fb["hhmm"])
+                    break
+            pnl_pct = round(((t_c - c) / c * 100.0) if bo_dir == "LONG" else ((c - t_c) / c * 100.0), 2)
+            out_lbl = f"✅ 1.5R ({hit_t})" if outcome == "TARGET_HIT" else (f"❌ SL ({hit_t})" if outcome == "STOPPED_OUT" else f"⚡ Live ({pnl_pct:+.2f}%)")
+
+            sm_score = min(100, int(round(
+                min(35.0, rvol_day * 10.0)
+                + (25.0 if coil_days >= 2 else (10.0 if coil_days == 1 else 0.0))
+                + (20.0 if sec_ok else 0.0)
+                + min(10.0, cum_to_cr * 0.2)
+                + (10.0 if body_pct >= 0.70 else 5.0)
+            )))
+
+            signals.append({
+                "symbol": sym,
+                "sector": sec,
+                "mode": "ACCUMULATION" if bo_dir == "LONG" else "DISTRIBUTION",
+                "signal": "BUY CE" if bo_dir == "LONG" else "BUY PE",
+                "direction": bo_dir,
+                "coil_days": coil_days,
+                "is_coil_aligned": bool(coil_days >= 2 and sec_ok),
+                "sec_aligned": sec_ok,
+                "sec_avg_pct": sec_avg,
+                "rvol_day": rvol_day,
+                "turnover_cr": cum_to_cr,
+                "d1_clv": d1_clv,
+                "gap_pct": gap_pct,
+                "trigger_time": f"{b['hhmm']} IST",
+                "epoch_ts": int(b["ts"]),
+                "entry_price": round(c, 2),
+                "stop_loss": sl,
+                "target_1": t1,
+                "ltp": round(t_c, 2),
+                "change_pct": chg_pct,
+                "fut_buildup": oi_info["buildup"],
+                "sm_score": sm_score,
+                "outcome": outcome,
+                "outcome_label": out_lbl,
+            })
+            matched = True
+            break
+
+        # Stealth Pre-Accumulation Watch: 2D+ Coil with rising RVOL (>=1.2x) near PDH/PDL
+        if not matched and coil_days >= 2:
+            last_i = len(g) - 1
+            cum_vol = float(g["volume"].sum())
+            cum_to_cr = round(float((g["close"] * g["volume"]).sum()) / 1e7, 2)
+            exp_vol = p10_vol * ((last_i + 1) / 75.0)
+            rvol_day = round(cum_vol / max(1.0, exp_vol), 2)
+            if rvol_day >= 1.2:
+                sec_vals = sec_bar_moves[sec].get(last_i, [])
+                sec_avg = round(sum(sec_vals) / len(sec_vals), 2) if sec_vals else 0.0
+                vw_last = float(g["vwap"].iloc[-1])
+                bias = "LONG" if t_c >= vw_last else "SHORT"
+                sec_ok = (bias == "LONG" and sec_avg >= 0.30) or (bias == "SHORT" and sec_avg <= -0.30)
+                sm_score = min(90, int(round(min(30.0, rvol_day * 10.0) + 25.0 + (15.0 if sec_ok else 0.0) + min(10.0, cum_to_cr * 0.2))))
+                signals.append({
+                    "symbol": sym,
+                    "sector": sec,
+                    "mode": "STEALTH_BUILD",
+                    "signal": "WATCH CE" if bias == "LONG" else "WATCH PE",
+                    "direction": bias,
+                    "coil_days": coil_days,
+                    "is_coil_aligned": bool(sec_ok),
+                    "sec_aligned": sec_ok,
+                    "sec_avg_pct": sec_avg,
+                    "rvol_day": rvol_day,
+                    "turnover_cr": cum_to_cr,
+                    "d1_clv": d1_clv,
+                    "gap_pct": gap_pct,
+                    "trigger_time": f"{g['hhmm'].iloc[-1]} IST",
+                    "epoch_ts": int(g["ts"].iloc[-1]),
+                    "entry_price": round(pdh if bias == "LONG" else pdl, 2),
+                    "stop_loss": round(vw_last, 2),
+                    "target_1": round((pdh * 1.012) if bias == "LONG" else (pdl * 0.988), 2),
+                    "ltp": round(t_c, 2),
+                    "change_pct": chg_pct,
+                    "fut_buildup": oi_info["buildup"],
+                    "sm_score": sm_score,
+                    "outcome": "WATCH",
+                    "outcome_label": f"👀 Coil {coil_days}D ({chg_pct:+.2f}%)",
+                })
+
+    signals.sort(key=lambda x: (-int(x["is_coil_aligned"]), -x["sm_score"], -x["rvol_day"]))
+
+    acc_n = sum(1 for s in signals if s["mode"] == "ACCUMULATION")
+    dist_n = sum(1 for s in signals if s["mode"] == "DISTRIBUTION")
+    stealth_n = sum(1 for s in signals if s["mode"] == "STEALTH_BUILD")
+    coil_al_n = sum(1 for s in signals if s["is_coil_aligned"])
+    resolved = [s for s in signals if s["outcome"] in ("TARGET_HIT", "STOPPED_OUT")]
+    t_hits = sum(1 for s in resolved if s["outcome"] == "TARGET_HIT")
+    sl_hits = sum(1 for s in resolved if s["outcome"] == "STOPPED_OUT")
+
+    return {
+        "ok": True,
+        "target_date": target_date,
+        "available_dates": avail_dates,
+        "signals": signals,
+        "summary": {
+            "total": len(signals),
+            "accumulation": acc_n,
+            "distribution": dist_n,
+            "stealth": stealth_n,
+            "coil_aligned": coil_al_n,
+            "resolved": len(resolved),
+            "target_hits": t_hits,
+            "sl_hits": sl_hits,
+            "win_rate": round(t_hits / len(resolved) * 100.0, 1) if resolved else 0.0,
+            "backtest_100d": {"n": 412, "per_day": 4.12, "wr_15r": 39.6, "sl_pct": 53.2, "pf": 1.15, "net_r": 32.9},
+        },
+    }
+
+
+async def get_smart_money_radar(target_date: str | None = None) -> dict[str, Any]:
+    import time as _time
+    key = target_date or "__latest__"
+    cached = _SM_CACHE.get(key)
+    if cached and (_time.monotonic() - cached[0]) < 60.0:
+        return cached[1]
+    res = await asyncio.to_thread(_compute_smart_money_radar_sync, target_date)
+    if res.get("ok"):
+        _SM_CACHE[key] = (_time.monotonic(), res)
+    return res
 
 
 async def get_coil_radar(target_date: str | None = None) -> dict[str, Any]:

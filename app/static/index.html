@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector18" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector19" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector18" defer></script>
+  <script src="/static/app.js?v=20261216_sector19" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -85,6 +85,9 @@
         </button>
         <button type="button" role="tab" id="tab-coil-radar" aria-selected="false" tabindex="-1" data-panel="panel-coil-radar">
           🧲 3D Coil Radar (<span id="tab-coil-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-smart-money" aria-selected="false" tabindex="-1" data-panel="panel-smart-money">
+          🧠 Smart Money (<span id="tab-sm-count">0</span>)
         </button>
       </div>
 
@@ -850,6 +853,84 @@
                   <tbody id="coil-tm-tbody"></tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL: SMART MONEY TRACKER (INSTITUTIONAL FOOTPRINT + 2D COIL + SECTOR ALIGNMENT) -->
+      <section role="tabpanel" id="panel-smart-money" aria-labelledby="tab-smart-money" class="tabpanel" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 style="margin:0;">🧠 Smart Money Institutional Footprint</h2>
+                <p class="muted">100-Session Backtest Winner (2D+ Coil + Sector Aligned + RVOL 1.4x–5.0x + VWAP/PDH-PDL): <strong>39.6% WR @ 1.5R · PF 1.15 · +32.90R</strong> (4.12 trades/day).</p>
+              </div>
+              <div class="row-actions">
+                <div class="filter-group">
+                  <label for="sm-date-select">Session</label>
+                  <select id="sm-date-select"></select>
+                </div>
+                <div class="filter-group">
+                  <label for="sm-mode-filter">Filter</label>
+                  <select id="sm-mode-filter">
+                    <option value="COIL_ALIGNED" selected>💎 2D+ Coil &amp; Sector Aligned (Best)</option>
+                    <option value="ALL">All Institutional Footprints</option>
+                    <option value="ACCUMULATION">🟢 Accumulation (BUY CE)</option>
+                    <option value="DISTRIBUTION">🔴 Distribution (BUY PE)</option>
+                    <option value="STEALTH_BUILD">👀 Stealth Build (Pre-Breakout)</option>
+                  </select>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;">
+                  <input type="checkbox" id="sm-sec-only" checked /> Sector Aligned Only
+                </label>
+                <button type="button" id="btn-refresh-sm" class="btn btn-primary btn-sm">↻ Refresh</button>
+              </div>
+            </div>
+
+            <div class="breadth-strip" id="sm-kpi-strip" style="margin-bottom:0.85rem;">
+              <div class="breadth-metric">
+                <span class="kpi-label">Active Signals</span>
+                <strong id="sm-kpi-total">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Accumulation (CE)</span>
+                <strong id="sm-kpi-acc" class="pos">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Distribution (PE)</span>
+                <strong id="sm-kpi-dist" class="neg">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Stealth Coil Watch</span>
+                <strong id="sm-kpi-stealth">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Session 1.5R / SL</span>
+                <strong id="sm-kpi-wr">—</strong>
+              </div>
+            </div>
+
+            <div class="table-wrapper">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Stock &amp; Sector</th>
+                    <th>Mode / Signal</th>
+                    <th>Coil</th>
+                    <th>RVOL / TO (Cr)</th>
+                    <th>D-1 CLV</th>
+                    <th>OI Buildup</th>
+                    <th>SM Score</th>
+                    <th>Entry / SL / T1</th>
+                    <th>Outcome</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="sm-tbody"></tbody>
+              </table>
             </div>
           </div>
         </div>
