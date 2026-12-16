@@ -2177,6 +2177,17 @@ dialog.sp-side-drawer::backdrop {
   background: rgba(2, 6, 23, 0.55);
   backdrop-filter: blur(2px);
 }
+.coil-split-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .coil-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .sp-top5-wrap {
   overflow-x: auto;
 }

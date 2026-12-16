@@ -254,6 +254,12 @@ async def get_sector_pulse_radar_api(trade_date: str | None = None, include_opti
     return await get_sector_pulse_radar(target_date=trade_date, include_options=include_options)
 
 
+@app.get("/api/coil/radar")
+async def get_coil_radar_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_coil_radar
+    return await get_coil_radar(target_date=trade_date)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})

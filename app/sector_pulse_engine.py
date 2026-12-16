@@ -763,3 +763,206 @@ async def get_sector_pulse_radar(target_date: str | None = None, include_options
         await asyncio.gather(*[_fetch_opt(it) for it in res["top10_setups"]], return_exceptions=True)
 
     return res
+
+
+def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
+    avail_dates = _get_trading_dates_desc(30)
+    now_ist = datetime.datetime.now(TZ_IST)
+    today_str = now_ist.date().isoformat()
+    if not target_date:
+        target_date = avail_dates[0] if avail_dates else today_str
+
+    df_all = _load_universe_5m_window(target_date, lookback_days=22)
+    if df_all.empty:
+        return {
+            "ok": False,
+            "target_date": target_date,
+            "available_dates": avail_dates,
+            "eod_ready": False,
+            "d1_predictions": [],
+            "today_breakouts": [],
+            "tomorrow_watchlist": [],
+        }
+
+    from app.playbook_engine import is_valid_fno_symbol
+    valid_syms = {str(s) for s in df_all["symbol"].unique() if s != "NIFTY50" and is_valid_fno_symbol(str(s))}
+    df_stocks = df_all[df_all["symbol"].isin(valid_syms)].copy()
+
+    daily_df = (
+        df_stocks.groupby(["symbol", "trade_date"], as_index=False)
+        .agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"), volume=("volume", "sum"))
+        .sort_values(["symbol", "trade_date"])
+    )
+    today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
+    if today_bars.empty:
+        target_date = sorted(df_stocks["trade_date"].unique())[-1]
+        today_bars = df_stocks[df_stocks["trade_date"] == target_date].copy()
+
+    fut_oi_map = _load_futures_oi_map(target_date)
+    prior_by_sym = {sym: grp.tail(20) for sym, grp in daily_df[daily_df["trade_date"] < target_date].groupby("symbol")}
+    today_by_sym = {sym: grp.sort_values("ts").reset_index(drop=True) for sym, grp in today_bars.groupby("symbol")}
+
+    d1_predictions: list[dict[str, Any]] = []
+    today_breakouts: list[dict[str, Any]] = []
+    tomorrow_watchlist: list[dict[str, Any]] = []
+
+    for sym, g in today_by_sym.items():
+        prior = prior_by_sym.get(sym)
+        if prior is None or len(prior) < 12 or g.empty:
+            continue
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        prev_day = prior.iloc[-1]
+        pdh, pdl, pdc = float(prev_day["high"]), float(prev_day["low"]), float(prev_day["close"])
+        if pdc <= 0:
+            continue
+
+        def _coil_at(off: int) -> tuple[bool, float, float]:
+            if len(prior) < off + 2:
+                return False, 1.0, 1.0
+            row = prior.iloc[-off]
+            win10 = prior.iloc[max(0, len(prior) - off - 10) : len(prior) - off]
+            if win10.empty:
+                return False, 1.0, 1.0
+            wv = float(win10["volume"].mean()) or 1.0
+            wr = float(((win10["high"] - win10["low"]) / win10["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+            r_pct = (float(row["high"]) - float(row["low"])) / max(0.01, float(row["close"])) * 100.0
+            nr_r = round(r_pct / wr, 2)
+            vr_r = round(float(row["volume"]) / wv, 2)
+            return bool(nr_r <= 0.85 and vr_r <= 0.85), nr_r, vr_r
+
+        c1, y_nr, y_vol = _coil_at(1)
+        c2, _, _ = _coil_at(2)
+        c3, _, _ = _coil_at(3)
+        prev_coil_days = 3 if (c1 and c2 and c3) else (2 if (c1 and c2) else (1 if c1 else 0))
+
+        t_o, t_c = float(g["open"].iloc[0]), float(g["close"].iloc[-1])
+        t_h, t_l = float(g["high"].max()), float(g["low"].min())
+        t_vol = float(g["volume"].sum())
+        gap_pct = round((t_o - pdc) / pdc * 100.0, 2)
+        chg_pct = round((t_c - pdc) / pdc * 100.0, 2)
+        oi_info = fut_oi_map.get(sym, {"buildup": "NEUTRAL", "oi_change_pct": 0.0})
+
+        tp = (g["high"] + g["low"] + g["close"]) / 3.0
+        g = g.copy()
+        g["vwap"] = (tp * g["volume"]).cumsum() / g["volume"].cumsum().replace(0, 1.0)
+
+        # 1) D-1 Coil Prediction + 09:15+ Bar-by-Bar Breakout Verification
+        if prev_coil_days >= 1:
+            today_status = "⚠️ High Gap" if abs(gap_pct) > 1.5 else "⏳ Waiting"
+            if abs(gap_pct) <= 1.5:
+                for i in range(0, len(g)):
+                    b = g.iloc[i]
+                    o, h, l, c, vw = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]), float(b["vwap"])
+                    bo_dir = None
+                    if c > pdh and c > o and c > vw:
+                        bo_dir = "LONG"
+                        sl = round(max(l * 0.9985, c * 0.992), 2)
+                        risk = max(0.2, c - sl)
+                        t1 = round(c + 1.5 * risk, 2)
+                    elif c < pdl and c < o and c < vw:
+                        bo_dir = "SHORT"
+                        sl = round(min(h * 1.0015, c * 1.008), 2)
+                        risk = max(0.2, sl - c)
+                        t1 = round(c - 1.5 * risk, 2)
+                    if bo_dir is None:
+                        continue
+
+                    # Evaluate post-trigger outcome
+                    outcome = "RUNNING"
+                    hit_t = None
+                    for k in range(i + 1, len(g)):
+                        fb = g.iloc[k]
+                        if (bo_dir == "LONG" and float(fb["low"]) <= sl) or (bo_dir == "SHORT" and float(fb["high"]) >= sl):
+                            outcome = "STOPPED_OUT"
+                            hit_t = str(fb["hhmm"])
+                            break
+                        if (bo_dir == "LONG" and float(fb["high"]) >= t1) or (bo_dir == "SHORT" and float(fb["low"]) <= t1):
+                            outcome = "TARGET_HIT"
+                            hit_t = str(fb["hhmm"])
+                            break
+                    pnl_pct = round(((t_c - c) / c * 100.0) if bo_dir == "LONG" else ((c - t_c) / c * 100.0), 2)
+                    if outcome == "TARGET_HIT":
+                        out_lbl = f"✅ Target ({hit_t})"
+                    elif outcome == "STOPPED_OUT":
+                        out_lbl = f"❌ SL Hit ({hit_t})"
+                    else:
+                        out_lbl = f"⚡ Running ({pnl_pct:+.2f}%)"
+                    today_status = out_lbl
+
+                    today_breakouts.append({
+                        "symbol": sym,
+                        "sector": sec,
+                        "coil_days": prev_coil_days,
+                        "direction": bo_dir,
+                        "signal": "BUY CE" if bo_dir == "LONG" else "BUY PE",
+                        "trigger_time": f"{b['hhmm']} IST",
+                        "epoch_ts": int(b["ts"]),
+                        "entry_price": round(c, 2),
+                        "stop_loss": sl,
+                        "target_1": t1,
+                        "ltp": round(t_c, 2),
+                        "pnl_pct": pnl_pct,
+                        "outcome": outcome,
+                        "outcome_label": out_lbl,
+                        "fut_buildup": oi_info["buildup"],
+                    })
+                    break
+
+            d1_predictions.append({
+                "symbol": sym,
+                "sector": sec,
+                "coil_days": prev_coil_days,
+                "y_nr_ratio": y_nr,
+                "y_vol_ratio": y_vol,
+                "tightness": round(y_nr * y_vol, 3),
+                "pdh": round(pdh, 2),
+                "pdl": round(pdl, 2),
+                "ltp": round(t_c, 2),
+                "change_pct": chg_pct,
+                "gap_pct": gap_pct,
+                "today_status": today_status,
+            })
+
+        # 2) Today's Coil for Tomorrow (D+1, ready by 4 PM EOD)
+        p10_cur = prior.tail(10)
+        p10_cv = float(p10_cur["volume"].mean()) or 1.0
+        p10_cr = float(((p10_cur["high"] - p10_cur["low"]) / p10_cur["close"].clip(lower=0.01)).mean() * 100.0) or 1.0
+        cur_nr = round(((t_h - t_l) / max(0.01, t_c) * 100.0) / p10_cr, 2)
+        cur_vol = round(t_vol / p10_cv, 2)
+        if cur_nr <= 0.85 and cur_vol <= 0.85:
+            cur_coil_days = 3 if (c1 and c2) else (2 if c1 else 1)
+            tomorrow_watchlist.append({
+                "symbol": sym,
+                "sector": sec,
+                "coil_days": cur_coil_days,
+                "cur_nr_ratio": cur_nr,
+                "cur_vol_ratio": cur_vol,
+                "tightness": round(cur_nr * cur_vol, 3),
+                "ltp": round(t_c, 2),
+                "change_pct": chg_pct,
+                "watch_above_pdh": round(t_h, 2),
+                "watch_below_pdl": round(t_l, 2),
+                "vwap": round(float(g["vwap"].iloc[-1]), 2),
+            })
+
+    d1_predictions.sort(key=lambda x: (-x["coil_days"], x["tightness"]))
+    today_breakouts.sort(key=lambda x: (x["epoch_ts"], x["coil_days"]), reverse=True)
+    tomorrow_watchlist.sort(key=lambda x: (-x["coil_days"], x["tightness"]))
+
+    is_today = target_date == today_str
+    eod_ready = (not is_today) or (now_ist.hour >= 16)
+
+    return {
+        "ok": True,
+        "target_date": target_date,
+        "is_today": is_today,
+        "eod_ready": eod_ready,
+        "available_dates": avail_dates,
+        "d1_predictions": d1_predictions,
+        "today_breakouts": today_breakouts,
+        "tomorrow_watchlist": tomorrow_watchlist,
+    }
+
+
+async def get_coil_radar(target_date: str | None = None) -> dict[str, Any]:
+    return await asyncio.to_thread(_compute_coil_radar_sync, target_date)
