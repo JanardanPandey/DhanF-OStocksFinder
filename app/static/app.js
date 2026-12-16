@@ -2566,9 +2566,10 @@
 
     const filterVal = document.getElementById('coil-streak-filter')?.value || '2';
     const minDays = filterVal === 'ALL' ? 1 : Number(filterVal);
+    const cleanOnly = Boolean(document.getElementById('coil-clean-only')?.checked);
 
     const d1List = (data.d1_predictions || []).filter((x) => x.coil_days >= minDays);
-    const boList = (data.today_breakouts || []).filter((x) => x.coil_days >= minDays);
+    const boList = (data.today_breakouts || []).filter((x) => x.coil_days >= minDays && (!cleanOnly || x.is_clean !== false));
     const tmList = (data.tomorrow_watchlist || []).filter((x) => x.coil_days >= minDays);
 
     const tabCnt = document.getElementById('tab-coil-count');
@@ -2633,7 +2634,12 @@
               <td><span class="time-pill">${escapeHtml(b.trigger_time)}</span></td>
               <td>
                 <div><strong>${escapeHtml(b.symbol)}</strong> <span class="sector-pill">${escapeHtml(b.sector)}</span> ${_coilStreakBadge(b.coil_days)}</div>
-                <div style="margin-top:2px;"><span class="badge ${isL ? 'tag-long' : 'tag-short'}">${escapeHtml(b.signal)}</span> <span class="muted" style="font-size:0.7rem;">${escapeHtml((b.fut_buildup || '').replace('_', ' '))}</span></div>
+                <div style="margin-top:2px;display:flex;align-items:center;gap:0.25rem;flex-wrap:wrap;">
+                  <span class="badge ${isL ? 'tag-long' : 'tag-short'}">${escapeHtml(b.signal)}</span>
+                  ${b.exhaustion_spike ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Spike ${b.bar_rvol}x</span>` : '<span class="badge tag-long" style="font-size:0.62rem;">✅ Clean</span>'}
+                  ${b.overextended ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Ext ${b.ext_pct}%</span>` : ''}
+                  <span class="muted" style="font-size:0.7rem;">${escapeHtml((b.fut_buildup || '').replace('_', ' '))}</span>
+                </div>
               </td>
               <td style="font-size:0.74rem;">
                 <div>In: <strong>₹${b.entry_price}</strong> · SL: <span style="color:var(--bear-text);">₹${b.stop_loss}</span></div>
@@ -3154,6 +3160,9 @@
       loadCoilRadar(e.target.value).catch((err) => toast(err.message));
     });
     document.getElementById('coil-streak-filter')?.addEventListener('change', () => {
+      if (state.coilLastData) renderCoilRadar(state.coilLastData);
+    });
+    document.getElementById('coil-clean-only')?.addEventListener('change', () => {
       if (state.coilLastData) renderCoilRadar(state.coilLastData);
     });
     document.getElementById('btn-refresh-coil')?.addEventListener('click', async () => {

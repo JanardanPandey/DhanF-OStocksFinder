@@ -889,6 +889,14 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                         out_lbl = f"⚡ Running ({pnl_pct:+.2f}%)"
                     today_status = out_lbl
 
+                    # Compute breakout bar RVOL & extension for SL-blocker tagging
+                    avg_v5 = float(g["volume"].iloc[max(0, i - 5) : i].mean()) if i > 0 else float(g["volume"].iloc[:6].mean())
+                    bar_rvol = round(float(b["volume"]) / max(1.0, avg_v5), 2)
+                    ext_pct = round(((c - pdh) / pdh * 100.0) if bo_dir == "LONG" else ((pdl - c) / pdl * 100.0), 2)
+                    exhaustion_spike = bar_rvol >= 2.0
+                    overextended = ext_pct > 0.60
+                    is_clean = not exhaustion_spike
+
                     today_breakouts.append({
                         "symbol": sym,
                         "sector": sec,
@@ -905,6 +913,11 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                         "outcome": outcome,
                         "outcome_label": out_lbl,
                         "fut_buildup": oi_info["buildup"],
+                        "bar_rvol": bar_rvol,
+                        "ext_pct": ext_pct,
+                        "exhaustion_spike": exhaustion_spike,
+                        "overextended": overextended,
+                        "is_clean": is_clean,
                     })
                     break
 

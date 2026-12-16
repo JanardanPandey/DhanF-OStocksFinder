@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector15" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261216_sector16" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261216_sector15" defer></script>
+  <script src="/static/app.js?v=20261216_sector16" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -774,6 +774,9 @@
                     <option value="3">💎 3D Coils Only</option>
                   </select>
                 </div>
+                <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;">
+                  <input type="checkbox" id="coil-clean-only" checked /> Clean Only (No ≥2x Spike)
+                </label>
                 <button type="button" id="btn-refresh-coil" class="btn btn-primary btn-sm">↻ Refresh Coil</button>
               </div>
             </div>
