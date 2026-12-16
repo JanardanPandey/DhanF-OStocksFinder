@@ -2405,7 +2405,6 @@
         const st = stocks[Number(tr.getAttribute('data-idx'))];
         tr.querySelector('.sp-dr-ch')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(st.symbol, '5m', null); });
         tr.querySelector('.sp-dr-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(st.symbol); });
-        tr.addEventListener('click', () => openChartModal(st.symbol, '5m', null));
       });
     }
     document.getElementById('sp-drawer-close')?.addEventListener('click', () => dlg.close(), { once: true });
@@ -2548,7 +2547,6 @@
           const chartSetup = { ...s, target_price: s.target_1, level_type: `${s.box_days}D Box`, level_price: s.direction === 'LONG' ? s.box_hi : s.box_lo };
           tr.querySelector('.sp-btn-chart')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(s.symbol, '5m', chartSetup); });
           tr.querySelector('.sp-btn-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(s.symbol); });
-          tr.addEventListener('click', () => openChartModal(s.symbol, '5m', chartSetup));
         });
       }
     }
@@ -2657,7 +2655,12 @@
                 <div>T1: <span style="color:var(--bull-text);">₹${b.target_1}</span></div>
               </td>
               <td style="font-size:0.75rem;"><strong>${escapeHtml(b.outcome_label)}</strong></td>
-              <td><button type="button" class="btn btn-sm coil-btn-oc" title="Option Chain">⛓️</button></td>
+              <td>
+                <div style="display:flex;gap:0.25rem;">
+                  <button type="button" class="btn btn-sm coil-btn-ch" title="Chart">📊</button>
+                  <button type="button" class="btn btn-sm coil-btn-oc" title="Option Chain">⛓️</button>
+                </div>
+              </td>
             </tr>
           `;
         }).join('');
@@ -2687,7 +2690,6 @@
       const sym = tr.getAttribute('data-sym');
       tr.querySelector('.coil-btn-oc')?.addEventListener('click', (e) => { e.stopPropagation(); openOptionChainModal(sym); });
       tr.querySelector('.coil-btn-ch')?.addEventListener('click', (e) => { e.stopPropagation(); openChartModal(sym, '5m', null); });
-      tr.addEventListener('click', () => openChartModal(sym, '5m', null));
     });
   }
 
