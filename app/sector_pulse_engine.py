@@ -369,9 +369,20 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
         avg_pct = round(float(np.mean([x["change_pct"] for x in items])), 2)
         vs_nifty = round(avg_pct - nifty_info["nifty_pct"], 2)
         direction = "BULLISH" if (bull_pct >= 55.0 and avg_pct > 0) else ("BEARISH" if (bull_pct <= 45.0 and avg_pct < 0) else "NEUTRAL")
+        # Sort sector constituents: 2D/3D Coil first (3D -> 2D -> 1D -> 0) & Low-Gap first (<= 1.5%), then smallest |gap| & largest move
         clean_stocks = [
             {k: v for k, v in st.items() if k not in ("grp_df", "prev_close_ref")}
-            for st in sorted(items, key=lambda z: abs(z["change_pct"]), reverse=True)
+            for st in sorted(
+                items,
+                key=lambda z: (
+                    1 if z.get("prev_coil_days", 0) >= 2 else 0,
+                    z.get("prev_coil_days", 0),
+                    1 if abs(z.get("gap_pct", 0.0)) <= 1.5 else 0,
+                    -abs(z.get("gap_pct", 0.0)),
+                    abs(z["change_pct"]),
+                ),
+                reverse=True,
+            )
         ]
         sectors_list.append({
             "sector": sec,

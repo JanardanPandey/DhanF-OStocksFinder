@@ -2355,15 +2355,26 @@
           <tbody>
             ${stocks.map((st, idx) => {
               const isPos = st.change_pct >= 0;
+              const coilBadge = st.prev_coil_days >= 3
+                ? '<span class="badge tag-long" style="font-size:0.62rem;">💎 3D COIL</span>'
+                : (st.prev_coil_days === 2
+                  ? '<span class="badge tag-long" style="font-size:0.62rem;">🔥 2D COIL</span>'
+                  : (st.prev_coil_days === 1 ? '<span class="badge" style="font-size:0.62rem;">1D COIL</span>' : ''));
+              const highGap = Math.abs(Number(st.gap_pct || 0)) > 1.5;
               return `
                 <tr class="sp-dr-row" data-idx="${idx}" style="cursor:pointer;">
-                  <td><strong>${escapeHtml(st.symbol)}</strong></td>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:0.3rem;flex-wrap:wrap;">
+                      <strong>${escapeHtml(st.symbol)}</strong>
+                      ${coilBadge}
+                    </div>
+                  </td>
                   <td>
                     <div><strong>₹${Number(st.ltp).toLocaleString('en-IN')}</strong></div>
                     <div style="color:${isPos ? 'var(--bull-text)' : 'var(--bear-text)'};font-weight:700;font-size:0.75rem;">${isPos ? '+' : ''}${st.change_pct}%</div>
                   </td>
                   <td style="font-size:0.75rem;">
-                    <div>Gap: ${st.gap_pct >= 0 ? '+' : ''}${st.gap_pct}%</div>
+                    <div style="color:${highGap ? 'var(--warn-text)' : 'inherit'};">Gap: ${st.gap_pct >= 0 ? '+' : ''}${st.gap_pct}% ${highGap ? '⚠️' : ''}</div>
                     <div class="muted">RVOL: ${st.rvol}x</div>
                   </td>
                   <td style="font-size:0.74rem;">
