@@ -331,20 +331,28 @@ class DhanClient:
 
         # AngelOne SmartAPI TOTP Auto-Login Fallback ONLY when Dhan is disconnected/unavailable
         if not auth["connected"]:
-            try:
-                from Angleone.client import angel_client
+            if not hasattr(self, "_ao_sem"):
+                self._ao_sem = asyncio.Semaphore(1)
+            async with self._ao_sem:
+                if time.monotonic() >= getattr(self, "_ao_cooldown_until", 0.0):
+                    try:
+                        from Angleone.client import angel_client
 
-                days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
-                ao_df = await asyncio.wait_for(
-                    asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
-                    timeout=12.0,
-                )
-                if ao_df is not None and not ao_df.empty:
-                    ao_df["oi"] = 0.0
-                    db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
-                    return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
-            except Exception:
-                pass
+                        days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
+                        ao_df = await asyncio.wait_for(
+                            asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
+                            timeout=12.0,
+                        )
+                        await asyncio.sleep(1.20)
+                        if ao_df is not None and not ao_df.empty:
+                            ao_df["oi"] = 0.0
+                            db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
+                            return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
+                    except Exception as exc:
+                        from app.error_logger import log_app_error
+                        log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
+                        if "access rate" in str(exc).lower() or "rate" in str(exc).lower():
+                            self._ao_cooldown_until = time.monotonic() + 45.0
 
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30
@@ -683,8 +691,9 @@ class DhanClient:
                             return self._parse_dhan_option_chain(
                                 sym_u, ltp, vwap, move_pct, direction, lot_size, expiry or "", raw
                             )
-            except Exception:
-                pass
+            except Exception as exc:
+                from app.error_logger import log_app_error
+                log_app_error("dhan_client", f"Dhan option chain fetch ({sym_u})", exc)
 
         # AngelOne SmartAPI TOTP Fallback for ATM Option OI & Bid-Ask Spread
         try:
@@ -844,6 +853,8 @@ class DhanClient:
         atm_ce_ask_qty = 0
         atm_pe_bid_qty = 0
         atm_pe_ask_qty = 0
+        atm_ce_iv = 0.0
+        atm_pe_iv = 0.0
 
         for k_val, leg_data in window:
             strike_disp: int | float = int(k_val) if k_val.is_integer() else round(k_val, 2)
@@ -860,6 +871,7 @@ class DhanClient:
             ce_ask = float(ce.get("top_ask_price") or 0.0)
             ce_bid_qty = int(float(ce.get("top_bid_quantity") or 0))
             ce_ask_qty = int(float(ce.get("top_ask_quantity") or 0))
+            ce_iv = round(float(ce.get("implied_volatility") or 0.0), 2)
             ce_spread_pct = self._calc_spread_pct(ce_bid, ce_ask)
 
             pe_oi = int(float(pe.get("oi") or 0))
@@ -870,6 +882,7 @@ class DhanClient:
             pe_ask = float(pe.get("top_ask_price") or 0.0)
             pe_bid_qty = int(float(pe.get("top_bid_quantity") or 0))
             pe_ask_qty = int(float(pe.get("top_ask_quantity") or 0))
+            pe_iv = round(float(pe.get("implied_volatility") or 0.0), 2)
             pe_spread_pct = self._calc_spread_pct(pe_bid, pe_ask)
 
             total_ce_oi += ce_oi
@@ -896,6 +909,8 @@ class DhanClient:
                 atm_ce_ask_qty = ce_ask_qty
                 atm_pe_bid_qty = pe_bid_qty
                 atm_pe_ask_qty = pe_ask_qty
+                atm_ce_iv = ce_iv
+                atm_pe_iv = pe_iv
 
             strikes_list.append(
                 {
@@ -910,6 +925,7 @@ class DhanClient:
                     "ce_bid_qty": ce_bid_qty,
                     "ce_ask_qty": ce_ask_qty,
                     "ce_spread_pct": ce_spread_pct,
+                    "ce_iv": ce_iv,
                     "pe_ltp": pe_ltp,
                     "pe_oi": pe_oi,
                     "pe_chg_oi": pe_chg_oi,
@@ -919,6 +935,7 @@ class DhanClient:
                     "pe_bid_qty": pe_bid_qty,
                     "pe_ask_qty": pe_ask_qty,
                     "pe_spread_pct": pe_spread_pct,
+                    "pe_iv": pe_iv,
                 }
             )
 
@@ -984,6 +1001,8 @@ class DhanClient:
             "atm_pe_oi": atm_pe_oi,
             "atm_ce_spread_pct": atm_ce_spread_pct,
             "atm_pe_spread_pct": atm_pe_spread_pct,
+            "atm_ce_iv": atm_ce_iv,
+            "atm_pe_iv": atm_pe_iv,
             "atm_ce_bid_qty": atm_ce_bid_qty,
             "atm_ce_ask_qty": atm_ce_ask_qty,
             "atm_pe_bid_qty": atm_pe_bid_qty,

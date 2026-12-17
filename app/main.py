@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -17,6 +17,8 @@ from app.config import settings
 from app.database import db
 from app.dhan_client import dhan_client
 from app.dhan_websocket import dhan_feed
+from app.error_logger import log_app_error, read_errors_for_date, write_daily_error_digest
+from app.market_calendar import is_market_hours, is_nse_holiday, is_trading_day
 from app.paper_trader import paper_trader
 from app.playbook_engine import is_valid_fno_symbol
 from app.scanner import scanner
@@ -79,13 +81,15 @@ async def _mtm_loop() -> None:
     while True:
         await asyncio.sleep(8)
         try:
+            if not is_market_hours(start_hhmm=915, end_hhmm=1535):
+                continue
             await scanner.refresh_paper_mtm()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_app_error("mtm_loop", "Live paper MTM refresh", exc)
 
 
 async def _live_5m_candle_sync_loop() -> None:
-    """Keeps 5m candles synced to SQLite during market hours (Dhan live with AngelOne TOTP fallback)."""
+    """Keeps 5m candles synced to SQLite during NSE trading hours (skips Sat/Sun/NSE holidays)."""
     await asyncio.sleep(2)
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
     sem = asyncio.Semaphore(2)
@@ -97,47 +101,55 @@ async def _live_5m_candle_sync_loop() -> None:
                     dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False),
                     timeout=15.0,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                log_app_error("live_5m_sync", f"Fetch 5m candles for {sym}", exc)
             await asyncio.sleep(0.20)
 
     while True:
         try:
             now_ist = datetime.datetime.now(tz_ist)
-            is_weekday = now_ist.weekday() < 5
-            hhmm = now_ist.hour * 100 + now_ist.minute
-            if is_weekday and 915 <= hhmm <= 1535:
+            if is_market_hours(now_ist, start_hhmm=915, end_hhmm=1535):
                 insts = db.get_instruments()
-                syms = [str(r["symbol"]).upper() for r in insts if r.get("symbol")]
+                syms = [
+                    str(r["symbol"]).upper()
+                    for r in insts
+                    if r.get("symbol") and is_valid_fno_symbol(str(r["symbol"]))
+                ]
                 if syms:
                     await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
         except Exception as exc:
-            print(f"[live_5m_sync] loop error: {exc}", flush=True)
+            log_app_error("live_5m_sync", "Live 5m candle sync loop", exc)
         await asyncio.sleep(30)
 
 
 async def _radar_prewarm_loop() -> None:
-    """Pre-warms HTF, AI, TradeFinder, and OrderBlock caches in worker threads so UI loads in <50ms."""
+    """Pre-warms HTF, AI, and TradeFinder caches on trading days (once on boot on holidays)."""
     await asyncio.sleep(3)
+    prewarmed_off_day = False
     while True:
         try:
+            trading_today = is_trading_day()
+            if not trading_today and prewarmed_off_day:
+                await asyncio.sleep(300)
+                continue
             from app.liquidity_engine import get_available_liquidity_dates, scan_point_in_time_liquidity_setups
             from app.ai_confluence_engine import scan_ai_sniper_setups
-            from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor, scan_orderblock_com_setups
+            from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
             avail = await asyncio.to_thread(get_available_liquidity_dates)
             today_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
             d = today_ist if today_ist in avail else (avail[0] if avail else today_ist)
             await asyncio.to_thread(scan_point_in_time_liquidity_setups, d)
             await asyncio.to_thread(scan_ai_sniper_setups, d)
             await asyncio.to_thread(scan_tradefinder_rfactor, d)
-            await asyncio.to_thread(scan_orderblock_com_setups, d)
-        except Exception:
-            pass
-        await asyncio.sleep(55)
+            if not trading_today:
+                prewarmed_off_day = True
+        except Exception as exc:
+            log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder caches", exc)
+        await asyncio.sleep(55 if is_trading_day() else 300)
 
 
 async def _auto_retrain_loop() -> None:
-    """Runs incremental post-market self-learning & LightGBM retrain once per trading day after 15:45 IST."""
+    """Runs incremental post-market self-learning & LightGBM retrain once per NSE trading day after 15:45 IST."""
     await asyncio.sleep(30)
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
     last_retrained_date = ""
@@ -145,19 +157,38 @@ async def _auto_retrain_loop() -> None:
         try:
             now_ist = datetime.datetime.now(tz_ist)
             today_ist = now_ist.date().isoformat()
-            is_weekday = now_ist.weekday() < 5
             after_close = (now_ist.hour > 15) or (now_ist.hour == 15 and now_ist.minute >= 45)
-            if is_weekday and after_close and last_retrained_date != today_ist:
+            if is_trading_day(now_ist.date()) and after_close and last_retrained_date != today_ist:
                 from app.liquidity_engine import get_available_liquidity_dates
                 from app.self_learning_engine import run_daily_pipeline
 
                 avail = await asyncio.to_thread(get_available_liquidity_dates)
                 if today_ist in avail:
                     await asyncio.to_thread(run_daily_pipeline, trade_date=today_ist, auto_retrain=True)
+                    await asyncio.to_thread(write_daily_error_digest, today_ist)
                     last_retrained_date = today_ist
-        except Exception:
-            pass
+        except Exception as exc:
+            log_app_error("auto_retrain", "Post-market AI self-learning & LightGBM retrain", exc)
         await asyncio.sleep(900)
+
+
+async def _market_snapshot_recorder_loop() -> None:
+    """Records 15-minute Nifty50, Sector trends, Top-10 Gainers/Losers, and Option Chain snapshots on trading days."""
+    await asyncio.sleep(20)
+    tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    last_bucket = ""
+    while True:
+        try:
+            now_ist = datetime.datetime.now(tz_ist)
+            if is_market_hours(now_ist, start_hhmm=915, end_hhmm=1530):
+                bucket = f"{now_ist.date().isoformat()}_{now_ist.hour:02d}_{(now_ist.minute // 15) * 15:02d}"
+                if bucket != last_bucket:
+                    from app.market_recorder import record_15m_market_snapshot
+                    await record_15m_market_snapshot()
+                    last_bucket = bucket
+        except Exception as exc:
+            log_app_error("market_recorder", "15m market/sector/option snapshot loop", exc)
+        await asyncio.sleep(60)
 
 
 @asynccontextmanager
@@ -172,6 +203,7 @@ async def lifespan(_app: FastAPI):
     mtm_task = asyncio.create_task(_mtm_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
     retrain_task = asyncio.create_task(_auto_retrain_loop())
+    recorder_task = asyncio.create_task(_market_snapshot_recorder_loop())
     try:
         yield
     finally:
@@ -179,11 +211,99 @@ async def lifespan(_app: FastAPI):
         mtm_task.cancel()
         prewarm_task.cancel()
         retrain_task.cancel()
+        recorder_task.cancel()
         await dhan_feed.stop()
 
 
 app = FastAPI(title="Dhan SMC & Price Action Setup Desk", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.exception_handler(Exception)
+async def _global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    log_app_error("fastapi_http", f"{request.method} {request.url.path}", exc)
+    return JSONResponse(status_code=500, content={"detail": str(exc)})
+
+
+@app.get("/api/errors/today")
+async def get_errors_today(date: str | None = None) -> dict[str, Any]:
+    errors = read_errors_for_date(date)
+    return {
+        "ok": True,
+        "date": date or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat(),
+        "is_trading_day": is_trading_day(),
+        "is_nse_holiday": is_nse_holiday(),
+        "count": len(errors),
+        "errors": errors,
+    }
+
+
+@app.get("/api/market/snapshots")
+async def get_market_snapshots(trade_date: str | None = None) -> dict[str, Any]:
+    d = trade_date or datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
+    with db.connect() as conn:
+        breadth_rows = [dict(r) for r in conn.execute("SELECT * FROM market_breadth_snapshots WHERE trade_date=? ORDER BY ts DESC", (d,)).fetchall()]
+        sector_rows = [dict(r) for r in conn.execute("SELECT * FROM sector_trend_snapshots WHERE trade_date=? ORDER BY ts DESC, sector_pct DESC", (d,)).fetchall()]
+    return {"ok": True, "trade_date": d, "breadth_snapshots": breadth_rows, "sector_snapshots": sector_rows}
+
+
+@app.get("/api/sector-pulse/radar")
+async def get_sector_pulse_radar_api(trade_date: str | None = None, include_options: bool = True) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_sector_pulse_radar
+    return await get_sector_pulse_radar(target_date=trade_date, include_options=include_options)
+
+
+@app.get("/api/coil/radar")
+async def get_coil_radar_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_coil_radar
+    return await get_coil_radar(target_date=trade_date)
+
+
+@app.get("/api/smart-money/radar")
+async def get_smart_money_radar_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_smart_money_radar
+    return await get_smart_money_radar(target_date=trade_date)
+
+
+@app.get("/api/liquidity/htf-monitor")
+async def get_htf_monitor_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_htf_pullback_monitor
+    return await get_htf_pullback_monitor(target_date=trade_date)
+
+
+@app.get("/api/ai/stock-character")
+async def get_stock_character_api(symbol: str | None = None) -> dict[str, Any]:
+    with db.connect() as conn:
+        if symbol:
+            rows = conn.execute(
+                "SELECT * FROM stock_behavior_dna WHERE symbol = ?",
+                (symbol.upper().strip(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM stock_behavior_dna ORDER BY trend_continuation_pct DESC, sessions_analyzed DESC"
+            ).fetchall()
+    return {"ok": True, "items": [dict(r) for r in rows]}
+
+
+@app.get("/api/iv/snapshots")
+async def get_iv_snapshots_api(trade_date: str | None = None, symbol: str | None = None) -> dict[str, Any]:
+    with db.connect() as conn:
+        if symbol:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots WHERE symbol = ? ORDER BY ts DESC LIMIT 100",
+                (symbol.upper().strip(),),
+            ).fetchall()
+        elif trade_date:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots WHERE trade_date = ? ORDER BY ts DESC, avg_iv DESC",
+                (trade_date,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots ORDER BY ts DESC, avg_iv DESC LIMIT 150"
+            ).fetchall()
+    return {"ok": True, "items": [dict(r) for r in rows]}
 
 
 @app.get("/")
@@ -500,15 +620,6 @@ def get_tradefinder_radar(
 ) -> dict[str, Any]:
     from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
     return {"ok": True, **scan_tradefinder_rfactor(trade_date=trade_date, top_n=top_n)}
-
-
-@app.get("/api/orderblock/radar")
-def get_orderblock_radar(
-    trade_date: str | None = Query(default=None),
-    top_n: int = Query(default=10, ge=1, le=20),
-) -> dict[str, Any]:
-    from app.tradefinder_orderblock_engine import scan_orderblock_com_setups
-    return {"ok": True, **scan_orderblock_com_setups(trade_date=trade_date, top_n=top_n)}
 
 
 @app.post("/api/ai/walk-forward/run")

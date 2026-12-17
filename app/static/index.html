@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261204_ob_clean" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm26" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261211_v18" defer></script>
+  <script src="/static/app.js?v=20261217_sm26" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +33,12 @@
         <strong id="header-pnl">₹0</strong>
       </div>
 
+      <select id="theme-select" class="theme-select" aria-label="Color Theme" title="Choose dashboard color theme">
+        <option value="light-grey-blue">💎 Light Grey-Blue</option>
+        <option value="emerald-gold">🌿 Emerald &amp; Gold</option>
+        <option value="royal-navy">🌊 Royal Navy</option>
+        <option value="classic-dark">🌙 Classic Charcoal</option>
+      </select>
       <button type="button" id="btn-scan" class="btn btn-primary">Run Scan</button>
       <button type="button" id="btn-open-settings" class="btn btn-ghost">Dhan &amp; Risk Settings</button>
     </div>
@@ -68,14 +74,14 @@
         <button type="button" role="tab" id="tab-lvp" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="LVP">
           📉 Low-Vol Pullback (<span id="tab-lvp-count">0</span>)
         </button>
-        <button type="button" role="tab" id="tab-pivot-cross" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="PIVOT_CROSS">
-          🔀 VWAP×Pivot R2/S2/R4/S4 (<span id="tab-pivot-count">0</span>)
-        </button>
         <button type="button" role="tab" id="tab-tradefinder" aria-selected="false" tabindex="-1" data-panel="panel-tradefinder">
-          ⚡ TradeFinder (<span id="tab-tf-count">0</span>)
+          ⚡ TradeFinder &amp; Sector Pulse (<span id="tab-tf-count">0</span>)
         </button>
-        <button type="button" role="tab" id="tab-orderblock" aria-selected="false" tabindex="-1" data-panel="panel-orderblock">
-          🧱 OrderBlock (<span id="tab-ob-count">0</span>)
+        <button type="button" role="tab" id="tab-coil-radar" aria-selected="false" tabindex="-1" data-panel="panel-coil-radar">
+          🧲 3D Coil Radar (<span id="tab-coil-count">0</span>)
+        </button>
+        <button type="button" role="tab" id="tab-smart-money" aria-selected="false" tabindex="-1" data-panel="panel-smart-money">
+          🧠 Smart Money (<span id="tab-sm-count">0</span>)
         </button>
       </div>
 
@@ -460,6 +466,32 @@
       <!-- PANEL 6: HTF LIQUIDITY RADAR (BSL & SSL) -->
       <section role="tabpanel" id="panel-liquidity" aria-labelledby="tab-liquidity" class="tabpanel">
         <div class="panel-body">
+          <div class="card" id="htf-pb-monitor-card" hidden style="margin-bottom:1rem;border-top:3px solid var(--bull);">
+            <div class="card-header">
+              <div>
+                <h2 style="margin:0;">🎯 HTF Zone + Pullback Confirmed Only <span id="htf-pb-stats" class="badge tag-long">0 Confirmed</span></h2>
+                <p class="muted" style="margin:0.2rem 0 0 0;">Only Confirmed Setups Shown (Monitoring &amp; Armed states stored in DB only).</p>
+              </div>
+            </div>
+            <div class="table-wrapper" style="max-height:360px;overflow:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Stock &amp; Sector</th>
+                    <th>Stage</th>
+                    <th>Mode / Signal</th>
+                    <th>HTF Level</th>
+                    <th>RVOL</th>
+                    <th>Entry / SL / 1R / 1.5R</th>
+                    <th>Outcome</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="htf-pb-tbody"></tbody>
+              </table>
+            </div>
+          </div>
           <div class="card">
             <div class="card-header">
               <div>
@@ -533,7 +565,6 @@
                     <option value="BEST_OF_DAY">🏆 Best of the Day (Early) Only</option>
                     <option value="OPTION_BUYER_SNIPER">🎯 Option Buyer Sniper (Pure ML + Stacked)</option>
                     <option value="LVP">📉 Lowest-Vol Pullback Only</option>
-                    <option value="PIVOT_CROSS">🔀 VWAP Crossing Pivot R2/S2/R4/S4 Only</option>
                     <option value="GRADE_A">Grade A &amp; Above (≥60%) 🔥</option>
                     <option value="GRADE_A_PLUS">Grade A+ Only (≥75%) 🚀</option>
                   </select>
@@ -652,158 +683,228 @@
               </div>
             </div>
 
-            <!-- SECTOR SCOPE • ACTIVE (Single-Line Vertical Pill Bar Chart: Bullish Left | Bearish Right) -->
-            <div class="tf-sector-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
-                <div>
-                  <strong style="font-size:0.92rem;">SECTOR SCOPE</strong>
-                  <span class="badge" style="background:rgba(56,189,248,0.18);color:#38bdf8;font-size:0.68rem;margin-left:4px;">● ACTIVE</span>
-                  <span class="muted" style="font-size:0.74rem;margin-left:0.5rem;">Bullish Left (Blue ↑) · Bearish Right (Red ↓) · Click any bar for Sector Stocks</span>
-                </div>
-                <button type="button" id="tf-sector-reset" class="btn btn-sm" style="padding:2px 9px;font-size:0.72rem;">All Sectors</button>
-              </div>
-              <div id="tf-sector-vbar" class="tf-vbar-wrap"></div>
+            <!-- SECTOR PULSE & TOP-10 ALIGNED RANGE BREAKOUTS (Replaces Sector Scope & Beacon/Boost Tables) -->
+            <div id="sp-market-banner" class="sp-market-banner" style="margin-top:0.85rem;">
+              <div class="muted">Loading Nifty 50 &amp; F&amp;O market breadth...</div>
             </div>
 
-            <!-- Sector Drilldown Card (Exact TradeFinder Sector Table + Advance/Decline Breadth Bar) -->
-            <div id="tf-sector-drilldown" class="tf-drilldown-card" hidden>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem;">
+            <div class="sp-chart-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;">
                 <div>
-                  <strong id="tf-drill-title" style="font-size:0.95rem;">SECTOR</strong>
-                  <span class="badge tag-long" style="margin-left:6px;font-size:0.68rem;">LIVE</span>
+                  <strong style="font-size:0.94rem;">📈 NIFTY 50 Intraday Trend (15m % Move)</strong>
+                  <span id="sp-chart-source" class="muted" style="font-size:0.72rem;margin-left:0.5rem;"></span>
                 </div>
-                <button type="button" id="tf-drill-close" class="btn btn-sm" style="padding:2px 8px;font-size:0.72rem;">Close ✕</button>
+                <span class="muted" style="font-size:0.74rem;">Each sector below has its own chart compared against NIFTY 50 (dashed) · Click any chart/card for stocks</span>
               </div>
-              <div class="tf-ad-bar"><div id="tf-drill-ad-fill" class="tf-ad-fill" style="width:50%"></div></div>
-              <div id="tf-drill-ad-text" style="display:flex;justify-content:space-between;font-size:0.74rem;margin-bottom:0.6rem;"></div>
-              <div class="table-wrapper" style="max-height:300px;overflow:auto;">
+              <div class="sp-canvas-wrap">
+                <canvas id="sp-nifty-canvas" width="1100" height="175"></canvas>
+              </div>
+              <div id="sp-sector-charts-grid" class="sp-mini-charts-grid"></div>
+            </div>
+
+            <div style="margin-top:1.1rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;">
+                <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                  <h3 style="margin:0;font-size:0.98rem;">🎯 Top-10 Stocks from Top 2 Aligned Sectors</h3>
+                  <span id="sp-top2-badges" style="display:inline-flex;gap:0.35rem;flex-wrap:wrap;"></span>
+                </div>
+                <span class="muted" style="font-size:0.74rem;">Low-gap prioritized · High-gap penalized to lower rank · Click row for Chart</span>
+              </div>
+              <div id="sp-top10-wrap" class="sp-top5-wrap"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PANEL: 3D COIL RADAR (D-1 PREDICTION | 09:15+ LIVE BREAKOUTS | TOMORROW 4PM LIST) -->
+      <section role="tabpanel" id="panel-coil-radar" aria-labelledby="tab-coil-radar" class="tabpanel" hidden>
+        <div class="panel-body">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 style="margin:0;">🧲 3D Coil Radar (NR ≤ 0.85x &amp; Vol ≤ 0.85x)</h2>
+                <p class="muted">20-Session Backtest Winner: 3D Coil = 44.9% WR, PF 1.21 (+18.65R) · Side-by-Side D-1 Watchlist vs 09:15+ Live Breakouts · Next-Day List @ 4 PM.</p>
+              </div>
+              <div class="row-actions">
+                <div class="filter-group">
+                  <label for="coil-date-select">Session</label>
+                  <select id="coil-date-select"></select>
+                </div>
+                <div class="filter-group">
+                  <label for="coil-streak-filter">Streak</label>
+                  <select id="coil-streak-filter">
+                    <option value="ALL">All Coils (1D/2D/3D)</option>
+                    <option value="2" selected>🔥 2D+ Coils</option>
+                    <option value="3">💎 3D Coils Only</option>
+                  </select>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;">
+                  <input type="checkbox" id="coil-clean-only" checked /> Clean Only (No ≥2x Spike)
+                </label>
+                <button type="button" id="btn-refresh-coil" class="btn btn-primary btn-sm">↻ Refresh Coil</button>
+              </div>
+            </div>
+
+            <!-- Side-by-Side: Left = D-1 Prediction | Right = Today 09:15+ Verified Breakouts -->
+            <div class="coil-split-grid">
+              <div class="board-col" style="border-top:3px solid var(--accent);">
+                <div class="board-col-header">
+                  <h3 style="margin:0;font-size:0.95rem;">📋 D-1 Pre-Market Prediction <span id="coil-d1-cnt" class="badge">0</span></h3>
+                  <span class="muted" style="font-size:0.72rem;">Sorted 3D → 2D → 1D</span>
+                </div>
+                <div class="table-wrapper" style="max-height:460px;overflow:auto;">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Stock &amp; Streak</th>
+                        <th>D-1 NR / Vol</th>
+                        <th>PDH (CE) / PDL (PE)</th>
+                        <th>Today Status</th>
+                      </tr>
+                    </thead>
+                    <tbody id="coil-d1-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="board-col" style="border-top:3px solid var(--bull);">
+                <div class="board-col-header">
+                  <h3 style="margin:0;font-size:0.95rem;">⚡ Today Live Breakouts (09:15+ Verified) <span id="coil-bo-cnt" class="badge tag-long">0</span></h3>
+                  <span id="coil-bo-stats" class="muted" style="font-size:0.72rem;"></span>
+                </div>
+                <div class="table-wrapper" style="max-height:460px;overflow:auto;">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Stock &amp; Signal</th>
+                        <th>Entry / SL / T1</th>
+                        <th>Outcome</th>
+                        <th>Act</th>
+                      </tr>
+                    </thead>
+                    <tbody id="coil-bo-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Section: Tomorrow's Pre-Market Watchlist (Ready daily by 4 PM IST) -->
+            <div style="margin-top:1.2rem;border-top:1px solid var(--border);padding-top:1rem;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.55rem;">
+                <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                  <h3 style="margin:0;font-size:0.98rem;">🌙 Tomorrow's Pre-Market Coil Watchlist (<span id="coil-tm-cnt">0</span>)</h3>
+                  <span id="coil-eod-badge" class="badge">Checking 4:00 PM EOD...</span>
+                </div>
+                <span class="muted" style="font-size:0.74rem;">Auto-finalizes daily at 4:00 PM IST · Watch PDH (CE) &amp; PDL (PE) tomorrow</span>
+              </div>
+              <div class="table-wrapper" style="max-height:360px;overflow:auto;">
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Symbol</th>
-                      <th>CMP / VWAP</th>
-                      <th>%</th>
-                      <th>R Fact ⌄</th>
-                      <th>Liquidity</th>
-                      <th>Signal</th>
-                      <th>Action</th>
+                      <th>Stock &amp; Streak</th>
+                      <th>Close / %</th>
+                      <th>Today NR Ratio</th>
+                      <th>Today Vol Ratio</th>
+                      <th>Watch Above (PDH)</th>
+                      <th>Watch Below (PDL)</th>
+                      <th>Chart</th>
                     </tr>
                   </thead>
-                  <tbody id="tf-drill-tbody"></tbody>
+                  <tbody id="coil-tm-tbody"></tbody>
                 </table>
-              </div>
-            </div>
-
-            <!-- Market Pulse: BREAKOUT BEACON (Left) + INTRADAY BOOST (Right) -->
-            <div class="tf-pulse-grid" style="grid-template-columns: 1fr 1fr;">
-              <div class="board-col" style="border-top:3px solid #38bdf8;">
-                <div class="board-col-header">
-                  <h3 style="color:#f3f4f6;">📡 BREAKOUT BEACON <span class="badge" style="background:rgba(239,68,68,0.2);color:#f87171;font-size:0.66rem;margin-left:4px;">LIVE</span></h3>
-                  <span id="tf-beacon-cnt" class="badge badge-retest">0</span>
-                </div>
-                <div class="table-wrapper" style="max-height:420px;overflow:auto;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Signal</th>
-                        <th>Symbol</th>
-                        <th>%</th>
-                        <th>R.Fac</th>
-                        <th>Time</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="tf-beacon-tbody"></tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div class="board-col" style="border-top:3px solid #10b981;">
-                <div class="board-col-header">
-                  <h3 style="color:#f3f4f6;">⚡ INTRADAY BOOST <span class="badge" style="background:rgba(239,68,68,0.2);color:#f87171;font-size:0.66rem;margin-left:4px;">TOP 10</span></h3>
-                  <span id="tf-boost-cnt" class="badge badge-ai-a-plus">0</span>
-                </div>
-                <div class="table-wrapper" style="max-height:420px;overflow:auto;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>Symbol</th>
-                        <th>%</th>
-                        <th>R.Fac ⌄</th>
-                        <th>Streak</th>
-                        <th>Signal</th>
-                        <th>Outcome</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="tf-boost-tbody"></tbody>
-                  </table>
-                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- PANEL: ORDERBLOCK.COM 5M INSTITUTIONAL OB & LIQUIDITY BOARD -->
-      <section role="tabpanel" id="panel-orderblock" aria-labelledby="tab-orderblock" class="tabpanel" hidden>
+      <!-- PANEL: SMART MONEY TRACKER (INSTITUTIONAL FOOTPRINT + 2D COIL + SECTOR ALIGNMENT) -->
+      <section role="tabpanel" id="panel-smart-money" aria-labelledby="tab-smart-money" class="tabpanel" hidden>
         <div class="panel-body">
           <div class="card">
             <div class="card-header">
               <div>
-                <h2 id="ob-caption">🧱 OrderBlock — Market X-Ray &amp; Liquidity Board (Top 10)</h2>
-                <p class="muted">Every F&amp;O stock plotted vs 50-session baseline (Choppy = 0) · Click any stock to inspect OB Zone, Z Entry, S1/R1 (5m Close) &amp; Targets.</p>
+                <h2 style="margin:0;">🧠 Smart Money Institutional Footprint</h2>
+                <p class="muted">100-Session Backtest Winner (2D+ Coil + Sector Aligned + RVOL 1.4x–5.0x + VWAP/PDH-PDL): <strong>39.6% WR @ 1.5R · PF 1.15 · +32.90R</strong> (4.12 trades/day).</p>
               </div>
               <div class="row-actions">
                 <div class="filter-group">
-                  <label for="ob-date-select">Session</label>
-                  <select id="ob-date-select"></select>
+                  <label for="sm-date-select">Session</label>
+                  <select id="sm-date-select"></select>
                 </div>
-                <button type="button" id="btn-refresh-ob" class="btn btn-primary btn-sm">Refresh OB</button>
-                <span id="ob-count-badge" class="badge badge-ai-a-plus">0 / 10</span>
+                <div class="filter-group">
+                  <label for="sm-mode-filter">Filter</label>
+                  <select id="sm-mode-filter">
+                    <option value="COIL_ALIGNED" selected>💎 2D+ Coil &amp; Sector Aligned (Best)</option>
+                    <option value="ALL">All Confirmed Footprints</option>
+                    <option value="ACCUMULATION">🟢 Accumulation (BUY CE)</option>
+                    <option value="DISTRIBUTION">🔴 Distribution (BUY PE)</option>
+                  </select>
+                </div>
+                <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;">
+                  <input type="checkbox" id="sm-sec-only" checked /> Sector Aligned Only
+                </label>
+                <button type="button" id="btn-refresh-sm" class="btn btn-primary btn-sm">↻ Refresh</button>
               </div>
             </div>
 
-            <!-- Breadth Header Strip -->
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;padding:0.5rem 0.75rem;margin-bottom:0.75rem;background:rgba(14,19,30,0.85);border:1px solid var(--border);border-radius:10px;">
-              <div>
-                <strong style="font-size:0.9rem;">📡 Market X-Ray</strong>
-                <span id="ob-kpi-xray" class="muted" style="font-size:0.78rem;margin-left:0.5rem;">0 Bull / 0 Bear</span>
+            <div class="breadth-strip" id="sm-kpi-strip" style="margin-bottom:0.85rem;">
+              <div class="breadth-metric">
+                <span class="kpi-label">Active Signals</span>
+                <strong id="sm-kpi-total">0</strong>
               </div>
-              <div class="muted" style="font-size:0.75rem;">
-                Choppy Filtered: <strong id="ob-kpi-choppy">0</strong> · Active OB Zones: <strong id="ob-kpi-active">0</strong>
+              <div class="breadth-metric">
+                <span class="kpi-label">Accumulation (CE)</span>
+                <strong id="sm-kpi-acc" class="pos">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Distribution (PE)</span>
+                <strong id="sm-kpi-dist" class="neg">0</strong>
+              </div>
+              <div class="breadth-metric">
+                <span class="kpi-label">Session 1.5R / SL</span>
+                <strong id="sm-kpi-wr">—</strong>
               </div>
             </div>
 
-            <!-- Clean 2-Column Split Liquidity Board + OB Inspector -->
-            <div class="ob-workspace">
-              <div class="split-board-2col" style="margin-top:0;">
-                <div class="board-col board-col-bull">
-                  <div class="board-col-header">
-                    <h3 style="color:#34d399;">🟢 Top Bullish OB (5)</h3>
-                    <span id="ob-bull-cnt" class="badge tag-long">0</span>
-                  </div>
-                  <div id="ob-bull-list"></div>
-                </div>
-                <div class="board-col board-col-bear">
-                  <div class="board-col-header">
-                    <h3 style="color:#f87171;">🔴 Top Bearish OB (5)</h3>
-                    <span id="ob-bear-cnt" class="badge tag-short">0</span>
-                  </div>
-                  <div id="ob-bear-list"></div>
-                </div>
-              </div>
-
-              <!-- Live OrderBlock Popup Card / Inspector -->
-              <div id="ob-inspector" class="ob-inspector">
-                <p class="muted" style="text-align:center;margin:2rem 0;">Click any stock on the Liquidity Board to open its OrderBlock Zone &amp; Price Ladder.</p>
-              </div>
+            <div class="table-wrapper">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Stock &amp; Sector</th>
+                    <th>Mode / Signal</th>
+                    <th>Coil</th>
+                    <th>RVOL / TO (Cr)</th>
+                    <th>D-1 CLV</th>
+                    <th>OI Buildup</th>
+                    <th>SM Score</th>
+                    <th>Entry / SL / T1</th>
+                    <th>Outcome</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="sm-tbody"></tbody>
+              </table>
             </div>
           </div>
         </div>
       </section>
     </div>
   </main>
+
+  <!-- RIGHT-SIDE DRAWER: SECTOR CONSTITUENT STOCKS & DETAILS -->
+  <dialog id="sp-sector-drawer" class="sp-side-drawer" aria-labelledby="sp-drawer-title" closedby="any">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;border-bottom:1px solid var(--border);padding-bottom:0.75rem;margin-bottom:0.85rem;">
+      <div>
+        <h2 id="sp-drawer-title" style="margin:0;font-size:1.15rem;">Sector Stocks</h2>
+        <p id="sp-drawer-meta" class="muted" style="margin:0.2rem 0 0 0;font-size:0.8rem;"></p>
+      </div>
+      <button type="button" id="sp-drawer-close" class="btn-icon" aria-label="Close sector drawer">✕</button>
+    </div>
+    <div id="sp-drawer-body"></div>
+  </dialog>
 
   <!-- NATIVE FULL-SCREEN MODAL: INTERACTIVE CHART & SETUP CONFLUENCE -->
   <dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-symbol-title" closedby="any">

@@ -492,6 +492,13 @@ def run_daily_pipeline(
     """
     Full End-Of-Day Self-Learning & Auto-Upgrade Orchestration Pipeline.
     """
+    from app.market_calendar import is_trading_day
+    from app.error_logger import log_app_error
+
+    if trade_date is None and not is_trading_day():
+        logger.info("Market closed today (Weekend / NSE Holiday) — skipping EOD self-learning.")
+        return {"skipped": True, "reason": "weekend_or_nse_holiday"}
+
     logger.info("=" * 80)
     logger.info("🚀 DAILY EOD PROP-DESK SELF-LEARNING & AUTO-UPGRADE PIPELINE LAUNCHED")
     logger.info("=" * 80)

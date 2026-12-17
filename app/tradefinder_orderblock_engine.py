@@ -686,10 +686,10 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
                 return False
             stair = abs(px - o0) / max(0.1, float(rb_row["cum_hi"]) - float(rb_row["cum_lo"]))
             rf = (float(rb_row["cum_vol"]) / av) * (float(rb_row["cum_rng_pct"]) / max(0.25, ar)) * stair
-            return rf >= 1.5 and stair >= 0.55
+            return rf >= 1.25 and stair >= 0.45
 
         found: dict[str, Any] | None = None
-        for i in range(4, min(32, len(g) - 2)):
+        for i in range(4, min(54, len(g) - 2)):
             if found is not None:
                 break
             b_i = g.iloc[i]

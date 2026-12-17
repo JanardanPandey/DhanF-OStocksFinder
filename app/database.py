@@ -263,6 +263,95 @@ class Database:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (symbol, trade_date)
                 );
+
+                CREATE TABLE IF NOT EXISTS sector_trend_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    nifty_ltp REAL NOT NULL DEFAULT 0.0,
+                    nifty_ema20 REAL NOT NULL DEFAULT 0.0,
+                    nifty_ema50 REAL NOT NULL DEFAULT 0.0,
+                    nifty_vwap REAL NOT NULL DEFAULT 0.0,
+                    nifty_regime TEXT NOT NULL DEFAULT 'SIDEWAYS',
+                    sector TEXT NOT NULL,
+                    sector_pct REAL NOT NULL DEFAULT 0.0,
+                    sector_vs_nifty REAL NOT NULL DEFAULT 0.0,
+                    sector_direction TEXT NOT NULL DEFAULT 'NEUTRAL',
+                    leaders_json TEXT NOT NULL DEFAULT '[]',
+                    PRIMARY KEY (ts, sector)
+                );
+
+                CREATE TABLE IF NOT EXISTS market_breadth_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    nifty_ltp REAL NOT NULL DEFAULT 0.0,
+                    nifty_regime TEXT NOT NULL DEFAULT 'SIDEWAYS',
+                    top10_gainers_json TEXT NOT NULL DEFAULT '[]',
+                    top10_losers_json TEXT NOT NULL DEFAULT '[]',
+                    abv_vwap_pct REAL NOT NULL DEFAULT 50.0,
+                    green_open_pct REAL NOT NULL DEFAULT 50.0,
+                    PRIMARY KEY (ts)
+                );
+
+                CREATE TABLE IF NOT EXISTS nse_oi_spurts_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    oi_spurt_pct REAL NOT NULL DEFAULT 0.0,
+                    total_turnover REAL NOT NULL DEFAULT 0.0,
+                    underlying_value REAL NOT NULL DEFAULT 0.0,
+                    PRIMARY KEY (ts, symbol)
+                );
+
+                CREATE TABLE IF NOT EXISTS stock_iv_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    spot_price REAL NOT NULL DEFAULT 0.0,
+                    atm_strike REAL NOT NULL DEFAULT 0.0,
+                    ce_iv REAL NOT NULL DEFAULT 0.0,
+                    pe_iv REAL NOT NULL DEFAULT 0.0,
+                    avg_iv REAL NOT NULL DEFAULT 0.0,
+                    iv_skew REAL NOT NULL DEFAULT 0.0,
+                    pcr REAL NOT NULL DEFAULT 1.0,
+                    source TEXT NOT NULL DEFAULT 'DHAN_LIVE',
+                    PRIMARY KEY (ts, symbol)
+                );
+
+                CREATE TABLE IF NOT EXISTS htf_monitor_snapshots (
+                    trade_date TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    source_tab TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    level_name TEXT NOT NULL DEFAULT '',
+                    level_price REAL NOT NULL DEFAULT 0.0,
+                    trigger_time TEXT NOT NULL DEFAULT '',
+                    rvol REAL NOT NULL DEFAULT 0.0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (trade_date, symbol, source_tab)
+                );
+
+                CREATE TABLE IF NOT EXISTS stock_behavior_dna (
+                    symbol TEXT PRIMARY KEY,
+                    sessions_analyzed INTEGER NOT NULL DEFAULT 0,
+                    trend_continuation_pct REAL NOT NULL DEFAULT 50.0,
+                    reversal_spring_pct REAL NOT NULL DEFAULT 50.0,
+                    avg_wick_ratio REAL NOT NULL DEFAULT 0.35,
+                    gap_fill_pct REAL NOT NULL DEFAULT 50.0,
+                    morning_vol_share REAL NOT NULL DEFAULT 35.0,
+                    midday_vol_share REAL NOT NULL DEFAULT 25.0,
+                    afternoon_vol_share REAL NOT NULL DEFAULT 40.0,
+                    vol_spike_continuation_pct REAL NOT NULL DEFAULT 50.0,
+                    coil_breakout_wr REAL NOT NULL DEFAULT 40.0,
+                    avg_daily_range_pct REAL NOT NULL DEFAULT 2.0,
+                    character_type TEXT NOT NULL DEFAULT 'BALANCED',
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             try:

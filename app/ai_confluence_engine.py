@@ -740,12 +740,13 @@ def train_confluence_model(db_path: str | None = None, lookback_days: int = 500)
     if lookback_days and lookback_days > 0 and len(dates) > lookback_days:
         dates = dates[-lookback_days:]
 
-    print(f"Historical Sessions for Training ({len(dates)} days, ~2 Years): {dates[0]} -> {dates[-1]}")
+    print(f"Historical Sessions for Training ({len(dates)} days): {dates[0]} -> {dates[-1]}")
     dataset_rows: list[dict[str, Any]] = []
+    results_by_date: dict[str, list[dict[str, Any]]] = {}
 
     # Parallel Multi-Core Extraction across available CPUs
     import concurrent.futures
-    max_workers = min(8, os.cpu_count() or 4)
+    max_workers = min(16, os.cpu_count() or 4)
     print(f"Executing parallel multi-core feature extraction with {max_workers} workers...", flush=True)
 
     try:
@@ -753,12 +754,16 @@ def train_confluence_model(db_path: str | None = None, lookback_days: int = 500)
             futures = {executor.submit(_process_single_date_confluence, d_str): d_str for d_str in dates}
             completed = 0
             for fut in concurrent.futures.as_completed(futures):
+                d_key = futures[fut]
                 completed += 1
                 if completed % 50 == 0 or completed == len(dates):
                     print(f"  [{completed:4d}/{len(dates):4d}] Historical sessions processed...", flush=True)
                 res = fut.result()
                 if res:
-                    dataset_rows.extend(res)
+                    results_by_date[d_key] = res
+        for d_str in dates:
+            if d_str in results_by_date:
+                dataset_rows.extend(results_by_date[d_str])
     except Exception as exc:
         print(f"ProcessPool error ({exc}), falling back to linear extraction...", flush=True)
         for idx, d_str in enumerate(dates):
@@ -1596,6 +1601,7 @@ def _scan_ai_sniper_setups_impl(
     trade_date_str: str,
     min_score: int,
     min_ltp: float,
+    allow_gap_over_3pct: bool = True,
 ) -> list[dict[str, Any]]:
     import time
     from app.liquidity_engine import get_htf_liquidity_levels, identify_candle_pattern
@@ -1846,6 +1852,7 @@ def _scan_ai_sniper_setups_impl(
                     h2_ if lvp_bias == "LONG" else l2_,
                     l2_ if lvp_bias == "LONG" else h2_,
                     (c2_ >= cw2_ * 0.998) if lvp_bias == "LONG" else (c2_ <= cw2_ * 1.002),
+                    v2_,
                 )
         cand_setups_seen: dict[str, list[str]] = {}
 
@@ -1878,12 +1885,14 @@ def _scan_ai_sniper_setups_impl(
             lvp_hit: tuple[str, str, float, float] | None = None
             if lvp_bias and 3 <= t <= 6:
                 if pending_lvp is not None:
-                    pe, psl, p_vwap_ok = pending_lvp
+                    pe, psl, p_vwap_ok, pb_vol = pending_lvp
                     risk_p = abs(pe - psl) / pe * 100.0 if pe > 0 else 0.0
                     lvp_ext_open = abs(pe - o0_lvp) / o0_lvp * 100.0 if o0_lvp > 0 else 0.0
                     lvp_ext_pdc = abs(pe - pdc_p) / pdc_p * 100.0 if pdc_p > 0 else 0.0
+                    vol_expand_ok = float(bar["volume"]) >= pb_vol * 1.15
                     trig_lvp = ((c > pe and l > psl and c > cw and c > o) if lvp_bias == "LONG" else (c < pe and h < psl and c < cw and c < o))
-                    if trig_lvp and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and lvp_ext_pdc < 3.0:
+                    pdc_ok_lvp = True if allow_gap_over_3pct else (lvp_ext_pdc < 3.0)
+                    if trig_lvp and vol_expand_ok and p_vwap_ok and (0.12 <= risk_p <= 1.00) and lvp_ext_open < 2.8 and pdc_ok_lvp:
                         oi_block = (
                             (max_ce > 0 and pe < max_ce and (max_ce - pe) / pe < 0.004)
                             if lvp_bias == "LONG"
@@ -1900,13 +1909,15 @@ def _scan_ai_sniper_setups_impl(
                         ent_lvp = h if lvp_bias == "LONG" else l
                         sl_lvp = l if lvp_bias == "LONG" else h
                         vw_ok_lvp = (c > cw) if lvp_bias == "LONG" else (c < cw)
-                        pending_lvp = (ent_lvp, sl_lvp, vw_ok_lvp)
+                        pending_lvp = (ent_lvp, sl_lvp, vw_ok_lvp, bar_v)
 
             # Standard pivot/OI/staircase setups remain strictly <= 10:15 IST (t <= 12) and c >= min_ltp
             if (t > 12 or c < min_ltp) and lvp_hit is None:
                 continue
             ov_l = (c - float(sub_df["low"].min())) > max(1.5 * atr14, c * 0.035)
             ov_s = (float(sub_df["high"].max()) - c) > max(1.5 * atr14, c * 0.035)
+            ov_pivot_l = ((c - float(sub_df["low"].min())) / max(0.01, c)) >= 0.022
+            ov_pivot_s = ((float(sub_df["high"].max()) - c) / max(0.01, c)) >= 0.022
 
             vwap_s = sub_df["vwap"].astype(float)
             p_from_below = bool(std_p > 0 and float(vwap_s.min()) <= std_p * 1.003)
@@ -1924,16 +1935,16 @@ def _scan_ai_sniper_setups_impl(
             capped_ce = bool(max_ce > 0 and max_ce * 0.990 <= c <= max_ce * 1.003)
             capped_pe = bool(max_pe > 0 and max_pe * 0.997 <= c <= max_pe * 1.010)
 
-            fresh_r4 = bool(is_r4_conf and cam_r4 > 0 and pw <= cam_r4 < cw and c >= cam_r4 and up_wick < 0.45)
-            fresh_s4 = bool(is_s4_conf and cam_s4 > 0 and pw >= cam_s4 > cw and c <= cam_s4 and dn_wick < 0.45)
+            fresh_r4 = bool(t >= 2 and is_r4_conf and cam_r4 > 0 and pw <= cam_r4 < cw and c >= cam_r4 and up_wick < 0.45 and not ov_pivot_l)
+            fresh_s4 = bool(t >= 2 and is_s4_conf and cam_s4 > 0 and pw >= cam_s4 > cw and c <= cam_s4 and dn_wick < 0.45 and not ov_pivot_s)
             top_l, bot_l = max(std_p, cam_r2), min(std_p, cam_r2)
             top_s, bot_s = max(std_p, cam_s2), min(std_p, cam_s2)
-            pivot_lp_l = bool(std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_s.min()) <= bot_l * 1.001 and pw <= top_l < cw and c >= top_l and c > o and not ov_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            pivot_lp_s = bool(std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_l = bool(std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_s = bool(std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            p_to_r2 = bool(std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_l)
-            p_to_s2 = bool(std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_s)
+            pivot_lp_l = bool(t >= 2 and std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_s.min()) <= bot_l * 1.001 and pw <= top_l < cw and c >= top_l and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            pivot_lp_s = bool(t >= 2 and std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            cluster_bo_l = bool(t >= 2 and std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            cluster_bo_s = bool(t >= 2 and std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
+            p_to_r2 = bool(t >= 2 and std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_pivot_l)
+            p_to_s2 = bool(t >= 2 and std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_pivot_s)
             hold_r4 = bool(is_r4_conf and cam_r4 > 0 and cw > cam_r4 and c >= cam_r4 and c > o and not ov_l and hold_vol_ok and up_wick < 0.38 and not dead_cat_l and not capped_ce)
             hold_s4 = bool(is_s4_conf and cam_s4 > 0 and cw < cam_s4 and c <= cam_s4 and c < o and not ov_s and hold_vol_ok and dn_wick < 0.38 and not dead_cat_s and not capped_pe)
             ce_def = bool(max_ce > 0 and abs(h - max_ce) / max_ce <= 0.006 and (c < o or (h - max(o, c)) / rng >= 0.40) and c <= cw * 1.001)
@@ -1963,33 +1974,25 @@ def _scan_ai_sniper_setups_impl(
             bar_rng_pct = (h - l) / max(0.01, o) * 100.0
             move_open_pct = abs(c - o0) / max(0.01, o0) * 100.0
             move_pdc_pct = (abs(c - pdc_p) / max(0.01, pdc_p) * 100.0) if pdc_p > 0 else 0.0
-            chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or move_pdc_pct >= 3.0)
+            chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or (not allow_gap_over_3pct and move_pdc_pct >= 3.0))
 
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
-                    "Camarilla R4 Cross" if fresh_r4
-                    else ("Pivot Launchpad" if pivot_lp_l
-                    else ("Tight Cluster BO" if cluster_bo_l
-                    else ("Pivot P→R2 Cross" if p_to_r2
-                    else ("Call Wall Squeeze" if ce_sqz
+                    "Call Wall Squeeze" if ce_sqz
                     else ("Put Wall Defense" if pe_def
                     else ("5M Open-Drive" if od_l
                     else ("Early Staircase Momentum" if stair_l
-                    else "Contraction Breakout")))))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("LONG", tt, None, None))
-            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_s4 or pivot_lp_s or cluster_bo_s or p_to_s2 or pe_sqz or ce_def or od_s or hold_s4 or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
                 tt = (
-                    "Camarilla S4 Cross" if fresh_s4
-                    else ("Pivot Launchpad" if pivot_lp_s
-                    else ("Tight Cluster BO" if cluster_bo_s
-                    else ("Pivot P→S2 Cross" if p_to_s2
-                    else ("Put Wall Squeeze" if pe_sqz
+                    "Put Wall Squeeze" if pe_sqz
                     else ("Call Wall Defense" if ce_def
                     else ("5M Open-Drive" if od_s
                     else ("Early Staircase Momentum" if stair_s
-                    else ("Contraction Breakout" if (contr_bo_s and base_hold_s) else "Camarilla S4 Hold"))))))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("SHORT", tt, None, None))
             if lvp_hit is not None:
