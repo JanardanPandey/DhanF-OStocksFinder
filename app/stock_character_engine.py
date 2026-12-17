@@ -502,3 +502,127 @@ def train_full_day_character_model() -> dict[str, Any]:
     joblib.dump(bundle, CHAR_MODEL_PATH)
     print(f"Saved model to {CHAR_MODEL_PATH}", flush=True)
     return bundle
+
+
+_CHAR_BUNDLE_CACHE: dict[str, Any] | None = None
+_DNA_CACHE: tuple[float, dict[str, dict[str, Any]]] | None = None
+
+
+def _get_char_bundle() -> dict[str, Any] | None:
+    global _CHAR_BUNDLE_CACHE
+    if _CHAR_BUNDLE_CACHE is not None:
+        return _CHAR_BUNDLE_CACHE
+    if CHAR_MODEL_PATH.exists():
+        try:
+            _CHAR_BUNDLE_CACHE = joblib.load(CHAR_MODEL_PATH)
+            return _CHAR_BUNDLE_CACHE
+        except Exception:
+            return None
+    return None
+
+
+def get_stock_dna_map() -> dict[str, dict[str, Any]]:
+    import time as _time
+    global _DNA_CACHE
+    now_m = _time.monotonic()
+    if _DNA_CACHE and (now_m - _DNA_CACHE[0]) < 300.0:
+        return _DNA_CACHE[1]
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        with db.connect() as conn:
+            rows = conn.execute("SELECT * FROM stock_behavior_dna").fetchall()
+        for r in rows:
+            out[str(r["symbol"]).upper()] = dict(r)
+        _DNA_CACHE = (now_m, out)
+    except Exception:
+        pass
+    return out
+
+
+def score_bar_character_ai(
+    sym: str,
+    g: pd.DataFrame,
+    bar_idx: int,
+    pdh: float,
+    pdl: float,
+    pdc: float,
+    p10_vol: float,
+    coil_days: int = 0,
+) -> tuple[float, str]:
+    """Return (char_ai_prob_pct 0..100, character_type) for a 5m bar using the 8-year model."""
+    dna_map = get_stock_dna_map()
+    dna = dna_map.get(sym.upper(), {})
+    ctype = str(dna.get("character_type") or "BALANCED")
+    bundle = _get_char_bundle()
+    if bundle is None or g.empty or bar_idx < 0 or bar_idx >= len(g):
+        return 0.0, ctype
+
+    try:
+        b = g.iloc[bar_idx]
+        o, h, l, cl, v = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]), float(b["volume"])
+        rng = max(1e-6, h - l)
+        body_pct = abs(cl - o) / rng
+        is_long = cl >= o
+        vw = float(b["vwap"]) if "vwap" in g.columns else cl
+        vw_prev = float(g["vwap"].iloc[max(0, bar_idx - 3)]) if "vwap" in g.columns else vw
+
+        c_s = g["close"].iloc[: bar_idx + 1].astype(float)
+        ema9 = float(c_s.ewm(span=9, adjust=False).mean().iloc[-1])
+        ema21 = float(c_s.ewm(span=21, adjust=False).mean().iloc[-1])
+        if len(c_s) >= 5:
+            d_s = c_s.diff()
+            gn = float(d_s.clip(lower=0.0).ewm(alpha=1 / 14, adjust=False).mean().iloc[-1])
+            ls = float((-d_s.clip(upper=0.0)).ewm(alpha=1 / 14, adjust=False).mean().iloc[-1])
+            rsi14 = 100.0 - (100.0 / (1.0 + gn / max(1e-4, ls)))
+        else:
+            rsi14 = 50.0
+
+        atr14 = float((g["high"].iloc[max(0, bar_idx - 13) : bar_idx + 1] - g["low"].iloc[max(0, bar_idx - 13) : bar_idx + 1]).mean())
+        atr14 = max(0.05, atr14)
+        med_v20 = float(g["volume"].iloc[max(0, bar_idx - 20) : bar_idx].median()) if bar_idx > 0 else v
+        med_v20 = max(1.0, med_v20)
+        avg_v3 = float(g["volume"].iloc[max(0, bar_idx - 3) : bar_idx].mean()) if bar_idx > 0 else v
+        avg_v3 = max(1.0, avg_v3)
+        cum_v = float(g["volume"].iloc[: bar_idx + 1].sum())
+        exp_cum = max(1.0, p10_vol * ((bar_idx + 1) / 75.0))
+        gap_pct = round((float(g["open"].iloc[0]) - pdc) / max(0.01, pdc) * 100.0, 2)
+
+        hhmm = str(b.get("hhmm") or "09:30")
+        hh, mm = [int(x) for x in hhmm.split(":")[:2]]
+        min_of_day = float(hh * 60 + mm - (9 * 60 + 15))
+
+        row = {
+            "time_of_day_min": min_of_day,
+            "dir_code": 1.0 if is_long else -1.0,
+            "body_pct": round(body_pct, 3),
+            "upper_wick_pct": round((h - max(o, cl)) / rng, 3),
+            "lower_wick_pct": round((min(o, cl) - l) / rng, 3),
+            "range_atr_ratio": round(rng / atr14, 3),
+            "vwap_dist_pct": round((cl - vw) / max(0.01, cl) * 100.0, 3),
+            "vwap_slope_pct": round((vw - vw_prev) / max(0.01, vw_prev) * 100.0, 3),
+            "ema9_dist_pct": round((cl - ema9) / max(0.01, cl) * 100.0, 3),
+            "ema21_dist_pct": round((cl - ema21) / max(0.01, cl) * 100.0, 3),
+            "rsi14": round(rsi14, 1),
+            "bar_rvol_20": round(v / med_v20, 2),
+            "cum_rvol_day": round(cum_v / exp_cum, 2),
+            "vol_accel_3": round(v / avg_v3, 2),
+            "dist_pdh_pct": round((pdh - cl) / max(0.01, cl) * 100.0, 2),
+            "dist_pdl_pct": round((cl - pdl) / max(0.01, cl) * 100.0, 2),
+            "gap_pct": gap_pct,
+            "coil_days": float(coil_days),
+            "dna_trend_cont_pct": float(dna.get("trend_continuation_pct", 50.0)),
+            "dna_rev_spring_pct": float(dna.get("reversal_spring_pct", 50.0)),
+            "dna_avg_wick_ratio": float(dna.get("avg_wick_ratio", 0.35)),
+            "dna_gap_fill_pct": float(dna.get("gap_fill_pct", 50.0)),
+            "dna_morning_vol_share": float(dna.get("morning_vol_share", 35.0)),
+            "dna_afternoon_vol_share": float(dna.get("afternoon_vol_share", 40.0)),
+            "dna_vol_spike_cont_pct": float(dna.get("vol_spike_continuation_pct", 50.0)),
+            "dna_coil_wr": float(dna.get("coil_breakout_wr", 40.0)),
+            "dna_avg_daily_range": float(dna.get("avg_daily_range_pct", 2.0)),
+        }
+        feat_names = bundle["feature_names"]
+        X = pd.DataFrame([[row[fn] for fn in feat_names]], columns=feat_names)
+        prob = float(bundle["model"].predict_proba(X)[0, 1]) * 100.0
+        return round(prob, 1), ctype
+    except Exception:
+        return 0.0, ctype

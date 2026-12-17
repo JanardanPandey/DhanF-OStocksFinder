@@ -2657,6 +2657,8 @@
                   ${b.exhaustion_spike ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Spike ${b.bar_rvol}x</span>` : '<span class="badge tag-long" style="font-size:0.62rem;">✅ Clean</span>'}
                   ${b.overextended ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Ext ${b.ext_pct}%</span>` : ''}
                   ${Number(b.oi_spurt_pct || 0) >= 3 ? `<span class="badge tag-long" style="font-size:0.62rem;">⚡ OI +${b.oi_spurt_pct}%</span>` : (Number(b.oi_spurt_pct || 0) > 0 ? `<span class="badge" style="font-size:0.62rem;">OI +${b.oi_spurt_pct}%</span>` : '')}
+                  ${Number(b.char_ai_prob || 0) >= 55 ? `<span class="badge tag-long" style="font-size:0.62rem;">🧠 AI ${b.char_ai_prob}%</span>` : (Number(b.char_ai_prob || 0) > 0 ? `<span class="badge" style="font-size:0.62rem;">AI ${b.char_ai_prob}%</span>` : '')}
+                  ${b.char_type ? `<span class="muted" style="font-size:0.64rem;">${escapeHtml(b.char_type)}</span>` : ''}
                   <span class="muted" style="font-size:0.7rem;">${escapeHtml((b.fut_buildup || '').replace('_', ' '))}</span>
                 </div>
               </td>
@@ -2843,11 +2845,15 @@
       const lvlTxt = r.target_1r > 0
         ? `E: ₹${Number(r.entry_price || 0).toFixed(2)} · SL: ${Number(r.stop_loss || 0).toFixed(2)}<br><span class="muted">1R: ${Number(r.target_1r).toFixed(2)} · 1.5R: ${Number(r.target_15r).toFixed(2)}</span>`
         : `LTP: ₹${Number(r.entry_price || 0).toFixed(2)}`;
+      const charBadge = Number(r.char_ai_prob || 0) >= 55
+        ? `<span class="badge tag-long" style="font-size:0.66rem;">🧠 AI ${r.char_ai_prob}%</span>`
+        : (Number(r.char_ai_prob || 0) > 0 ? `<span class="badge" style="font-size:0.66rem;">AI ${r.char_ai_prob}%</span>` : '');
+      const charTypeTxt = r.char_type ? `<br><span class="muted" style="font-size:0.68rem;">${escapeHtml(r.char_type)}</span>` : '';
       return `
         <tr>
           <td class="mono">${escapeHtml(r.trigger_time)}</td>
-          <td><strong>${escapeHtml(r.symbol)}</strong> <span class="sector-pill">${escapeHtml(r.sector)}</span></td>
-          <td>${stageBadge}</td>
+          <td><strong>${escapeHtml(r.symbol)}</strong> <span class="sector-pill">${escapeHtml(r.sector)}</span>${charTypeTxt}</td>
+          <td>${stageBadge} ${charBadge}</td>
           <td>${sigBadge}</td>
           <td class="mono">${escapeHtml(r.level_name)} (₹${Number(r.level_price || 0).toFixed(2)})</td>
           <td class="mono">${r.rvol}x</td>

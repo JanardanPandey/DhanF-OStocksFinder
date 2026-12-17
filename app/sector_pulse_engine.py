@@ -917,6 +917,10 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                     overextended = ext_pct > 0.60
                     is_clean = not exhaustion_spike
 
+                    from app.stock_character_engine import score_bar_character_ai
+                    p10_v_coil = float(prior.tail(10)["volume"].mean()) or 1.0
+                    char_prob, char_type = score_bar_character_ai(sym, g, i, pdh, pdl, pdc, p10_v_coil, prev_coil_days)
+
                     today_breakouts.append({
                         "symbol": sym,
                         "sector": sec,
@@ -939,6 +943,8 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                         "overextended": overextended,
                         "is_clean": is_clean,
                         "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
+                        "char_ai_prob": char_prob,
+                        "char_type": char_type,
                     })
                     break
 
@@ -1439,6 +1445,9 @@ def _compute_htf_pullback_monitor_sync(target_date: str | None = None) -> dict[s
                 sec_vals = sec_bar_moves[sec].get(i, [])
                 sec_avg = round(sum(sec_vals) / len(sec_vals), 2) if sec_vals else 0.0
                 sec_ok = (d_dir == "LONG" and sec_avg >= 0.30) or (d_dir == "SHORT" and sec_avg <= -0.30)
+                from app.stock_character_engine import score_bar_character_ai
+                p10_v_htf = float(prior.tail(10)["volume"].mean()) or 1.0
+                char_prob, char_type = score_bar_character_ai(sym, g, i, pdh, pdl, pdc, p10_v_htf, 0)
 
                 confirmed = {
                     "symbol": sym,
@@ -1461,6 +1470,8 @@ def _compute_htf_pullback_monitor_sync(target_date: str | None = None) -> dict[s
                     "h10": h10,
                     "h15": h15,
                     "hsl": hsl,
+                    "char_ai_prob": char_prob,
+                    "char_type": char_type,
                 }
                 break
 
