@@ -740,12 +740,13 @@ def train_confluence_model(db_path: str | None = None, lookback_days: int = 500)
     if lookback_days and lookback_days > 0 and len(dates) > lookback_days:
         dates = dates[-lookback_days:]
 
-    print(f"Historical Sessions for Training ({len(dates)} days, ~2 Years): {dates[0]} -> {dates[-1]}")
+    print(f"Historical Sessions for Training ({len(dates)} days): {dates[0]} -> {dates[-1]}")
     dataset_rows: list[dict[str, Any]] = []
+    results_by_date: dict[str, list[dict[str, Any]]] = {}
 
     # Parallel Multi-Core Extraction across available CPUs
     import concurrent.futures
-    max_workers = min(8, os.cpu_count() or 4)
+    max_workers = min(16, os.cpu_count() or 4)
     print(f"Executing parallel multi-core feature extraction with {max_workers} workers...", flush=True)
 
     try:
@@ -753,12 +754,16 @@ def train_confluence_model(db_path: str | None = None, lookback_days: int = 500)
             futures = {executor.submit(_process_single_date_confluence, d_str): d_str for d_str in dates}
             completed = 0
             for fut in concurrent.futures.as_completed(futures):
+                d_key = futures[fut]
                 completed += 1
                 if completed % 50 == 0 or completed == len(dates):
                     print(f"  [{completed:4d}/{len(dates):4d}] Historical sessions processed...", flush=True)
                 res = fut.result()
                 if res:
-                    dataset_rows.extend(res)
+                    results_by_date[d_key] = res
+        for d_str in dates:
+            if d_str in results_by_date:
+                dataset_rows.extend(results_by_date[d_str])
     except Exception as exc:
         print(f"ProcessPool error ({exc}), falling back to linear extraction...", flush=True)
         for idx, d_str in enumerate(dates):
