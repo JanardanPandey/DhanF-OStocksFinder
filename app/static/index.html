@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm23" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm24" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261217_sm23" defer></script>
+  <script src="/static/app.js?v=20261217_sm24" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -79,9 +79,6 @@
         </button>
         <button type="button" role="tab" id="tab-tradefinder" aria-selected="false" tabindex="-1" data-panel="panel-tradefinder">
           ⚡ TradeFinder &amp; Sector Pulse (<span id="tab-tf-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-orderblock" aria-selected="false" tabindex="-1" data-panel="panel-orderblock">
-          🧱 OrderBlock (<span id="tab-ob-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-coil-radar" aria-selected="false" tabindex="-1" data-panel="panel-coil-radar">
           🧲 3D Coil Radar (<span id="tab-coil-count">0</span>)
@@ -718,64 +715,6 @@
                 <span class="muted" style="font-size:0.74rem;">Low-gap prioritized · High-gap penalized to lower rank · Click row for Chart</span>
               </div>
               <div id="sp-top10-wrap" class="sp-top5-wrap"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- PANEL: ORDERBLOCK.COM 5M INSTITUTIONAL OB & LIQUIDITY BOARD -->
-      <section role="tabpanel" id="panel-orderblock" aria-labelledby="tab-orderblock" class="tabpanel" hidden>
-        <div class="panel-body">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h2 id="ob-caption">🧱 OrderBlock — Market X-Ray &amp; Liquidity Board (Top 10)</h2>
-                <p class="muted">Every F&amp;O stock plotted vs 50-session baseline (Choppy = 0) · Click any stock to inspect OB Zone, Z Entry, S1/R1 (5m Close) &amp; Targets.</p>
-              </div>
-              <div class="row-actions">
-                <div class="filter-group">
-                  <label for="ob-date-select">Session</label>
-                  <select id="ob-date-select"></select>
-                </div>
-                <button type="button" id="btn-refresh-ob" class="btn btn-primary btn-sm">Refresh OB</button>
-                <span id="ob-count-badge" class="badge badge-ai-a-plus">0 / 10</span>
-              </div>
-            </div>
-
-            <!-- Breadth Header Strip -->
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;padding:0.5rem 0.75rem;margin-bottom:0.75rem;background:rgba(14,19,30,0.85);border:1px solid var(--border);border-radius:10px;">
-              <div>
-                <strong style="font-size:0.9rem;">📡 Market X-Ray</strong>
-                <span id="ob-kpi-xray" class="muted" style="font-size:0.78rem;margin-left:0.5rem;">0 Bull / 0 Bear</span>
-              </div>
-              <div class="muted" style="font-size:0.75rem;">
-                Choppy Filtered: <strong id="ob-kpi-choppy">0</strong> · Active OB Zones: <strong id="ob-kpi-active">0</strong>
-              </div>
-            </div>
-
-            <!-- Clean 2-Column Split Liquidity Board + OB Inspector -->
-            <div class="ob-workspace">
-              <div class="split-board-2col" style="margin-top:0;">
-                <div class="board-col board-col-bull">
-                  <div class="board-col-header">
-                    <h3 style="color:#34d399;">🟢 Top Bullish OB (5)</h3>
-                    <span id="ob-bull-cnt" class="badge tag-long">0</span>
-                  </div>
-                  <div id="ob-bull-list"></div>
-                </div>
-                <div class="board-col board-col-bear">
-                  <div class="board-col-header">
-                    <h3 style="color:#f87171;">🔴 Top Bearish OB (5)</h3>
-                    <span id="ob-bear-cnt" class="badge tag-short">0</span>
-                  </div>
-                  <div id="ob-bear-list"></div>
-                </div>
-              </div>
-
-              <!-- Live OrderBlock Popup Card / Inspector -->
-              <div id="ob-inspector" class="ob-inspector">
-                <p class="muted" style="text-align:center;margin:2rem 0;">Click any stock on the Liquidity Board to open its OrderBlock Zone &amp; Price Ladder.</p>
-              </div>
             </div>
           </div>
         </div>

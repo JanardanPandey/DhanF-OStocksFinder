@@ -162,9 +162,6 @@
         loadTradeFinderRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
         loadSectorPulseRadar(state.userSelectedTfDate).catch((err) => toast(err.message));
       }
-      if (tab.dataset.panel === 'panel-orderblock') {
-        loadOrderBlockRadar(state.userSelectedObDate).catch((err) => toast(err.message));
-      }
       if (tab.dataset.panel === 'panel-coil-radar') {
         loadCoilRadar(state.userSelectedCoilDate).catch((err) => toast(err.message));
       }
@@ -3445,7 +3442,6 @@
     initSortableTable('liquidity-table', 'liquidity-sort-status');
     initSortableTable('ai-table', 'ai-sort-status');
     initSortableTable('tf-table', 'tf-sort-status');
-    initSortableTable('ob-table', 'ob-sort-status');
     wireEvents();
 
     await Promise.allSettled([
@@ -3455,7 +3451,6 @@
       loadLiquidityRadar(),
       loadAiConfluenceRadar(),
       loadTradeFinderRadar(),
-      loadOrderBlockRadar(),
       loadSectorPulseRadar(),
       loadCoilRadar(),
       loadSmartMoneyRadar(),

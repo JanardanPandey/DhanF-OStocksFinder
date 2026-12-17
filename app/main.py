@@ -123,7 +123,7 @@ async def _live_5m_candle_sync_loop() -> None:
 
 
 async def _radar_prewarm_loop() -> None:
-    """Pre-warms HTF, AI, TradeFinder, and OrderBlock caches on trading days (once on boot on holidays)."""
+    """Pre-warms HTF, AI, and TradeFinder caches on trading days (once on boot on holidays)."""
     await asyncio.sleep(3)
     prewarmed_off_day = False
     while True:
@@ -134,18 +134,17 @@ async def _radar_prewarm_loop() -> None:
                 continue
             from app.liquidity_engine import get_available_liquidity_dates, scan_point_in_time_liquidity_setups
             from app.ai_confluence_engine import scan_ai_sniper_setups
-            from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor, scan_orderblock_com_setups
+            from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
             avail = await asyncio.to_thread(get_available_liquidity_dates)
             today_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
             d = today_ist if today_ist in avail else (avail[0] if avail else today_ist)
             await asyncio.to_thread(scan_point_in_time_liquidity_setups, d)
             await asyncio.to_thread(scan_ai_sniper_setups, d)
             await asyncio.to_thread(scan_tradefinder_rfactor, d)
-            await asyncio.to_thread(scan_orderblock_com_setups, d)
             if not trading_today:
                 prewarmed_off_day = True
         except Exception as exc:
-            log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder/OrderBlock caches", exc)
+            log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder caches", exc)
         await asyncio.sleep(55 if is_trading_day() else 300)
 
 
@@ -606,15 +605,6 @@ def get_tradefinder_radar(
 ) -> dict[str, Any]:
     from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
     return {"ok": True, **scan_tradefinder_rfactor(trade_date=trade_date, top_n=top_n)}
-
-
-@app.get("/api/orderblock/radar")
-def get_orderblock_radar(
-    trade_date: str | None = Query(default=None),
-    top_n: int = Query(default=10, ge=1, le=20),
-) -> dict[str, Any]:
-    from app.tradefinder_orderblock_engine import scan_orderblock_com_setups
-    return {"ok": True, **scan_orderblock_com_setups(trade_date=trade_date, top_n=top_n)}
 
 
 @app.post("/api/ai/walk-forward/run")
