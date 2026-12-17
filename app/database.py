@@ -304,6 +304,22 @@ class Database:
                     underlying_value REAL NOT NULL DEFAULT 0.0,
                     PRIMARY KEY (ts, symbol)
                 );
+
+                CREATE TABLE IF NOT EXISTS stock_iv_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    spot_price REAL NOT NULL DEFAULT 0.0,
+                    atm_strike REAL NOT NULL DEFAULT 0.0,
+                    ce_iv REAL NOT NULL DEFAULT 0.0,
+                    pe_iv REAL NOT NULL DEFAULT 0.0,
+                    avg_iv REAL NOT NULL DEFAULT 0.0,
+                    iv_skew REAL NOT NULL DEFAULT 0.0,
+                    pcr REAL NOT NULL DEFAULT 1.0,
+                    source TEXT NOT NULL DEFAULT 'DHAN_LIVE',
+                    PRIMARY KEY (ts, symbol)
+                );
                 """
             )
             try:

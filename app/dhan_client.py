@@ -853,6 +853,8 @@ class DhanClient:
         atm_ce_ask_qty = 0
         atm_pe_bid_qty = 0
         atm_pe_ask_qty = 0
+        atm_ce_iv = 0.0
+        atm_pe_iv = 0.0
 
         for k_val, leg_data in window:
             strike_disp: int | float = int(k_val) if k_val.is_integer() else round(k_val, 2)
@@ -869,6 +871,7 @@ class DhanClient:
             ce_ask = float(ce.get("top_ask_price") or 0.0)
             ce_bid_qty = int(float(ce.get("top_bid_quantity") or 0))
             ce_ask_qty = int(float(ce.get("top_ask_quantity") or 0))
+            ce_iv = round(float(ce.get("implied_volatility") or 0.0), 2)
             ce_spread_pct = self._calc_spread_pct(ce_bid, ce_ask)
 
             pe_oi = int(float(pe.get("oi") or 0))
@@ -879,6 +882,7 @@ class DhanClient:
             pe_ask = float(pe.get("top_ask_price") or 0.0)
             pe_bid_qty = int(float(pe.get("top_bid_quantity") or 0))
             pe_ask_qty = int(float(pe.get("top_ask_quantity") or 0))
+            pe_iv = round(float(pe.get("implied_volatility") or 0.0), 2)
             pe_spread_pct = self._calc_spread_pct(pe_bid, pe_ask)
 
             total_ce_oi += ce_oi
@@ -905,6 +909,8 @@ class DhanClient:
                 atm_ce_ask_qty = ce_ask_qty
                 atm_pe_bid_qty = pe_bid_qty
                 atm_pe_ask_qty = pe_ask_qty
+                atm_ce_iv = ce_iv
+                atm_pe_iv = pe_iv
 
             strikes_list.append(
                 {
@@ -919,6 +925,7 @@ class DhanClient:
                     "ce_bid_qty": ce_bid_qty,
                     "ce_ask_qty": ce_ask_qty,
                     "ce_spread_pct": ce_spread_pct,
+                    "ce_iv": ce_iv,
                     "pe_ltp": pe_ltp,
                     "pe_oi": pe_oi,
                     "pe_chg_oi": pe_chg_oi,
@@ -928,6 +935,7 @@ class DhanClient:
                     "pe_bid_qty": pe_bid_qty,
                     "pe_ask_qty": pe_ask_qty,
                     "pe_spread_pct": pe_spread_pct,
+                    "pe_iv": pe_iv,
                 }
             )
 
@@ -993,6 +1001,8 @@ class DhanClient:
             "atm_pe_oi": atm_pe_oi,
             "atm_ce_spread_pct": atm_ce_spread_pct,
             "atm_pe_spread_pct": atm_pe_spread_pct,
+            "atm_ce_iv": atm_ce_iv,
+            "atm_pe_iv": atm_pe_iv,
             "atm_ce_bid_qty": atm_ce_bid_qty,
             "atm_ce_ask_qty": atm_ce_ask_qty,
             "atm_pe_bid_qty": atm_pe_bid_qty,

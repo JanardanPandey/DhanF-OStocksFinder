@@ -266,6 +266,26 @@ async def get_smart_money_radar_api(trade_date: str | None = None) -> dict[str, 
     return await get_smart_money_radar(target_date=trade_date)
 
 
+@app.get("/api/iv/snapshots")
+async def get_iv_snapshots_api(trade_date: str | None = None, symbol: str | None = None) -> dict[str, Any]:
+    with db.connect() as conn:
+        if symbol:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots WHERE symbol = ? ORDER BY ts DESC LIMIT 100",
+                (symbol.upper().strip(),),
+            ).fetchall()
+        elif trade_date:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots WHERE trade_date = ? ORDER BY ts DESC, avg_iv DESC",
+                (trade_date,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM stock_iv_snapshots ORDER BY ts DESC, avg_iv DESC LIMIT 150"
+            ).fetchall()
+    return {"ok": True, "items": [dict(r) for r in rows]}
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})

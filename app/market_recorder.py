@@ -211,22 +211,74 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
             )
         conn.commit()
 
-    # Also record live Option Chain snapshots for Top 5 Gainers & Top 5 Losers (for future option backtests)
+    # Record live Option Chain + ATM IV snapshots for Top 10 Gainers, Top 10 Losers & Active Watchlist (up to 25 stocks)
     oc_saved = 0
-    for row in (top10_gainers[:5] + top10_losers[:5]):
+    iv_saved = 0
+    iv_syms: List[str] = []
+    seen_iv: set[str] = set()
+    for row in (top10_gainers[:10] + top10_losers[:10]):
+        s_u = str(row.get("symbol") or "").upper()
+        if s_u and s_u not in seen_iv:
+            seen_iv.add(s_u)
+            iv_syms.append(s_u)
+    try:
+        for w in db.get_daily_watchlist(trade_date)[:10]:
+            s_u = str(w.get("symbol") or "").upper()
+            if s_u and s_u not in seen_iv:
+                seen_iv.add(s_u)
+                iv_syms.append(s_u)
+    except Exception:
+        pass
+
+    iv_rows_to_save: List[tuple] = []
+    for sym in iv_syms[:25]:
         try:
-            direction = "LONG" if row["change_pct"] >= 0 else "SHORT"
-            oc = await dhan_client.get_option_chain(
-                row["symbol"], row["ltp"], row["ltp"], row["change_pct"], direction, lot_size=1
-            )
-            if oc and oc.get("available"):
+            oc = await dhan_client.get_option_chain(sym)
+            if oc and oc.get("source") == "DHAN_LIVE":
                 oc_saved += 1
+                ce_iv = round(float(oc.get("atm_ce_iv") or 0.0), 2)
+                pe_iv = round(float(oc.get("atm_pe_iv") or 0.0), 2)
+                if ce_iv > 0 or pe_iv > 0:
+                    avg_iv = round((ce_iv + pe_iv) / (2.0 if (ce_iv > 0 and pe_iv > 0) else 1.0), 2)
+                    iv_skew = round(pe_iv - ce_iv, 2) if (ce_iv > 0 and pe_iv > 0) else 0.0
+                    iv_rows_to_save.append((
+                        trade_date, snap_ts, hhmm, sym,
+                        float(oc.get("underlying_ltp") or 0.0),
+                        float(oc.get("atm_strike") or 0.0),
+                        ce_iv, pe_iv, avg_iv, iv_skew,
+                        float(oc.get("pcr") or 1.0),
+                        str(oc.get("source") or "DHAN_LIVE"),
+                    ))
         except Exception:
             pass
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.35)
+
+    if iv_rows_to_save:
+        try:
+            with db.connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO stock_iv_snapshots
+                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, ce_iv, pe_iv, avg_iv, iv_skew, pcr, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    iv_rows_to_save,
+                )
+                conn.commit()
+            iv_saved = len(iv_rows_to_save)
+        except Exception:
+            pass
 
     spurts_saved = await asyncio.to_thread(save_nse_oi_spurts_snapshot_sync, trade_date, snap_ts, hhmm)
-    return {"ok": True, "hhmm": hhmm, "sectors": len(sector_moves), "oc_saved": oc_saved, "spurts_saved": spurts_saved, "nifty_regime": nifty["nifty_regime"]}
+    return {
+        "ok": True,
+        "hhmm": hhmm,
+        "sectors": len(sector_moves),
+        "oc_saved": oc_saved,
+        "iv_saved": iv_saved,
+        "spurts_saved": spurts_saved,
+        "nifty_regime": nifty["nifty_regime"],
+    }
 
 
 _OI_SPURT_CACHE: tuple[float, Dict[str, Dict[str, float]]] | None = None
