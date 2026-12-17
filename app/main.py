@@ -271,6 +271,21 @@ async def get_htf_monitor_api(trade_date: str | None = None) -> dict[str, Any]:
     return await get_htf_pullback_monitor(target_date=trade_date)
 
 
+@app.get("/api/ai/stock-character")
+async def get_stock_character_api(symbol: str | None = None) -> dict[str, Any]:
+    with db.connect() as conn:
+        if symbol:
+            rows = conn.execute(
+                "SELECT * FROM stock_behavior_dna WHERE symbol = ?",
+                (symbol.upper().strip(),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM stock_behavior_dna ORDER BY trend_continuation_pct DESC, sessions_analyzed DESC"
+            ).fetchall()
+    return {"ok": True, "items": [dict(r) for r in rows]}
+
+
 @app.get("/api/iv/snapshots")
 async def get_iv_snapshots_api(trade_date: str | None = None, symbol: str | None = None) -> dict[str, Any]:
     with db.connect() as conn:

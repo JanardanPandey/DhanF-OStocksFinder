@@ -335,6 +335,23 @@ class Database:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY (trade_date, symbol, source_tab)
                 );
+
+                CREATE TABLE IF NOT EXISTS stock_behavior_dna (
+                    symbol TEXT PRIMARY KEY,
+                    sessions_analyzed INTEGER NOT NULL DEFAULT 0,
+                    trend_continuation_pct REAL NOT NULL DEFAULT 50.0,
+                    reversal_spring_pct REAL NOT NULL DEFAULT 50.0,
+                    avg_wick_ratio REAL NOT NULL DEFAULT 0.35,
+                    gap_fill_pct REAL NOT NULL DEFAULT 50.0,
+                    morning_vol_share REAL NOT NULL DEFAULT 35.0,
+                    midday_vol_share REAL NOT NULL DEFAULT 25.0,
+                    afternoon_vol_share REAL NOT NULL DEFAULT 40.0,
+                    vol_spike_continuation_pct REAL NOT NULL DEFAULT 50.0,
+                    coil_breakout_wr REAL NOT NULL DEFAULT 40.0,
+                    avg_daily_range_pct REAL NOT NULL DEFAULT 2.0,
+                    character_type TEXT NOT NULL DEFAULT 'BALANCED',
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             try:
