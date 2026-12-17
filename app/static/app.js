@@ -9,6 +9,7 @@
     watchlistDates: [],
     watchlistDate: '',
     userSelectedLiquidityDate: null,
+    liqPreset: 'CONFIRMED_REVERSALS',
     selectedSymbol: null,
     selectedSetup: null,
     timeframe: '15m',

@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm26" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm27" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261217_sm26" defer></script>
+  <script src="/static/app.js?v=20261217_sm27" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -56,10 +56,7 @@
   <main class="container">
     <div class="tabs-shell">
       <div class="tablist" role="tablist" aria-label="Dashboard sections">
-        <button type="button" role="tab" id="tab-liquidity" aria-selected="true" tabindex="0" data-panel="panel-liquidity" data-liq-preset="ALL">
-          🎯 HTF (<span id="tab-liquidity-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-reversals" aria-selected="false" tabindex="-1" data-panel="panel-liquidity" data-liq-preset="CONFIRMED_REVERSALS">
+        <button type="button" role="tab" id="tab-reversals" aria-selected="true" tabindex="0" data-panel="panel-liquidity" data-liq-preset="CONFIRMED_REVERSALS">
           🔄 Confirmed Reversals (<span id="tab-reversals-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-breakouts" aria-selected="false" tabindex="-1" data-panel="panel-liquidity" data-liq-preset="CONFIRMED_BREAKOUTS">
@@ -464,9 +461,9 @@
       </section>
 
       <!-- PANEL 6: HTF LIQUIDITY RADAR (BSL & SSL) -->
-      <section role="tabpanel" id="panel-liquidity" aria-labelledby="tab-liquidity" class="tabpanel">
+      <section role="tabpanel" id="panel-liquidity" aria-labelledby="tab-reversals" class="tabpanel">
         <div class="panel-body">
-          <div class="card" id="htf-pb-monitor-card" hidden style="margin-bottom:1rem;border-top:3px solid var(--bull);">
+          <div class="card" id="htf-pb-monitor-card" style="margin-bottom:1rem;border-top:3px solid var(--bull);">
             <div class="card-header">
               <div>
                 <h2 style="margin:0;">🎯 HTF Zone + Pullback Confirmed Only <span id="htf-pb-stats" class="badge tag-long">0 Confirmed</span></h2>
