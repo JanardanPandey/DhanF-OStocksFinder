@@ -2711,7 +2711,7 @@
     const dateSel = document.getElementById('sm-date-select');
     if (dateSel && Array.isArray(data.available_dates) && data.available_dates.length) {
       const cur = data.target_date || data.available_dates[0];
-      dateSel.innerHTML = data.available_dates.map((d) => `<option value="${escHtml(d)}"${d === cur ? ' selected' : ''}>${escHtml(d)}</option>`).join('');
+      dateSel.innerHTML = data.available_dates.map((d) => `<option value="${escapeHtml(d)}"${d === cur ? ' selected' : ''}>${escapeHtml(d)}</option>`).join('');
     }
 
     const modeFilter = document.getElementById('sm-mode-filter')?.value || 'COIL_ALIGNED';
@@ -2752,38 +2752,38 @@
 
     tbody.innerHTML = rows.map((r) => {
       const modeBadge = r.mode === 'ACCUMULATION'
-        ? `<span class="badge tag-long">🟢 ACCUM · ${escHtml(r.signal)}</span>`
+        ? `<span class="badge tag-long">🟢 ACCUM · ${escapeHtml(r.signal)}</span>`
         : (r.mode === 'DISTRIBUTION'
-          ? `<span class="badge tag-short">🔴 DIST · ${escHtml(r.signal)}</span>`
-          : `<span class="badge">👀 STEALTH · ${escHtml(r.signal)}</span>`);
+          ? `<span class="badge tag-short">🔴 DIST · ${escapeHtml(r.signal)}</span>`
+          : `<span class="badge">👀 STEALTH · ${escapeHtml(r.signal)}</span>`);
       const coilBadge = r.coil_days >= 3
         ? `<span class="badge tag-long">💎 3D</span>`
         : (r.coil_days === 2 ? `<span class="badge">🔥 2D</span>` : (r.coil_days === 1 ? `<span class="badge">1D</span>` : `<span class="muted">—</span>`));
       const secTag = r.sec_aligned
-        ? `<span class="pos" style="font-size:0.72rem;font-weight:700;">✓ ${escHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`
-        : `<span class="muted" style="font-size:0.72rem;">${escHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`;
+        ? `<span class="pos" style="font-size:0.72rem;font-weight:700;">✓ ${escapeHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`
+        : `<span class="muted" style="font-size:0.72rem;">${escapeHtml(r.sector)} (${r.sec_avg_pct >= 0 ? '+' : ''}${r.sec_avg_pct}%)</span>`;
       const clvColor = r.d1_clv >= 0.65 ? 'pos' : (r.d1_clv <= 0.35 ? 'neg' : 'muted');
-      const oiTxt = r.fut_buildup && r.fut_buildup !== 'N/A' ? escHtml(r.fut_buildup) : '<span class="muted">—</span>';
+      const oiTxt = r.fut_buildup && r.fut_buildup !== 'N/A' ? escapeHtml(r.fut_buildup) : '<span class="muted">—</span>';
       const spurtPct = Number(r.oi_spurt_pct || 0);
       const spurtTxt = spurtPct >= 3 ? `<br><span class="badge tag-long" style="font-size:0.64rem;">⚡ OI +${spurtPct}%</span>` : (spurtPct > 0 ? `<br><span class="muted" style="font-size:0.68rem;">OI +${spurtPct}%</span>` : '');
       const outCls = r.outcome === 'TARGET_HIT' ? 'pos' : (r.outcome === 'STOPPED_OUT' ? 'neg' : '');
 
       return `
         <tr>
-          <td class="mono">${escHtml(r.trigger_time)}</td>
-          <td><strong>${escHtml(r.symbol)}</strong><br>${secTag}</td>
+          <td class="mono">${escapeHtml(r.trigger_time)}</td>
+          <td><strong>${escapeHtml(r.symbol)}</strong><br>${secTag}</td>
           <td>${modeBadge}</td>
           <td>${coilBadge}</td>
           <td class="mono"><strong>${r.rvol_day}x</strong><br><span class="muted">₹${r.turnover_cr} Cr</span></td>
           <td class="mono ${clvColor}">${r.d1_clv}</td>
           <td style="font-size:0.75rem;">${oiTxt}${spurtTxt}</td>
           <td class="mono"><strong>${r.sm_score}</strong>/100</td>
-          <td class="mono" style="font-size:0.78rem;">E: ₹${fmtNum(r.entry_price)}<br><span class="muted">SL: ${fmtNum(r.stop_loss)} · T1: ${fmtNum(r.target_1)}</span></td>
-          <td class="${outCls}"><strong>${escHtml(r.outcome_label)}</strong></td>
+          <td class="mono" style="font-size:0.78rem;">E: ₹${Number(r.entry_price || 0).toFixed(2)}<br><span class="muted">SL: ${Number(r.stop_loss || 0).toFixed(2)} · T1: ${Number(r.target_1 || 0).toFixed(2)}</span></td>
+          <td class="${outCls}"><strong>${escapeHtml(r.outcome_label)}</strong></td>
           <td>
             <div class="row-actions" style="gap:0.25rem;">
-              <button type="button" class="btn btn-sm sm-btn-ch" data-sym="${escHtml(r.symbol)}" data-dir="${escHtml(r.direction)}" data-ep="${r.entry_price}" data-sl="${r.stop_loss}" data-t1="${r.target_1}" title="Chart">📊</button>
-              <button type="button" class="btn btn-sm sm-btn-oc" data-sym="${escHtml(r.symbol)}" title="Option Chain">⛓</button>
+              <button type="button" class="btn btn-sm sm-btn-ch" data-sym="${escapeHtml(r.symbol)}" data-dir="${escapeHtml(r.direction)}" data-ep="${r.entry_price}" data-sl="${r.stop_loss}" data-t1="${r.target_1}" title="Chart">📊</button>
+              <button type="button" class="btn btn-sm sm-btn-oc" data-sym="${escapeHtml(r.symbol)}" title="Option Chain">⛓</button>
             </div>
           </td>
         </tr>
