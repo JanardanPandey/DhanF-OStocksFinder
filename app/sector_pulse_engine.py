@@ -1290,6 +1290,281 @@ async def get_smart_money_radar(target_date: str | None = None) -> dict[str, Any
     return res
 
 
+_HTF_PB_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _compute_htf_pullback_monitor_sync(target_date: str | None = None) -> dict[str, Any]:
+    avail_dates = _get_trading_dates_desc(30)
+    now_ist = datetime.datetime.now(TZ_IST)
+    today_str = now_ist.date().isoformat()
+    if not target_date:
+        target_date = avail_dates[0] if avail_dates else today_str
+
+    df_all = _load_universe_5m_window(target_date, lookback_days=22)
+    if df_all.empty:
+        return {"ok": False, "target_date": target_date, "items": [], "summary": {}}
+
+    from app.playbook_engine import is_valid_fno_symbol
+    valid_syms = {str(s) for s in df_all["symbol"].unique() if s != "NIFTY50" and is_valid_fno_symbol(str(s))}
+    df_stocks = df_all[df_all["symbol"].isin(valid_syms)].copy()
+
+    daily_df = (
+        df_stocks.groupby(["symbol", "trade_date"], as_index=False)
+        .agg(open=("open", "first"), high=("high", "max"), low=("low", "min"), close=("close", "last"), volume=("volume", "sum"))
+        .sort_values(["symbol", "trade_date"])
+    )
+    prior_daily = daily_df[daily_df["trade_date"] < target_date]
+    today_5m = df_stocks[df_stocks["trade_date"] == target_date].sort_values(["symbol", "ts"])
+    if today_5m.empty:
+        return {"ok": False, "target_date": target_date, "items": [], "summary": {}}
+
+    prior_by_sym = {s: g.reset_index(drop=True) for s, g in prior_daily.groupby("symbol")}
+    today_by_sym = {s: g.reset_index(drop=True) for s, g in today_5m.groupby("symbol")}
+
+    sec_bar_moves: dict[str, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for sym, g in today_by_sym.items():
+        prior = prior_by_sym.get(sym)
+        if prior is None or prior.empty:
+            continue
+        pdc = float(prior.iloc[-1]["close"])
+        if pdc <= 0:
+            continue
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        for k in range(min(len(g), 75)):
+            sec_bar_moves[sec][k].append((float(g.iloc[k]["close"]) - pdc) / pdc * 100.0)
+
+    items: list[dict[str, Any]] = []
+    for sym, g in today_by_sym.items():
+        prior = prior_by_sym.get(sym)
+        if prior is None or len(prior) < 12 or g.empty:
+            continue
+        d1 = prior.iloc[-1]
+        pdh, pdl, pdc = float(d1["high"]), float(d1["low"]), float(d1["close"])
+        pwh = float(prior.tail(5)["high"].max())
+        pwl = float(prior.tail(5)["low"].min())
+        s20h = float(prior.tail(20)["high"].max())
+        s20l = float(prior.tail(20)["low"].min())
+
+        g = g.copy()
+        tp = (g["high"] + g["low"] + g["close"]) / 3.0
+        g["vwap"] = (tp * g["volume"]).cumsum() / g["volume"].cumsum().replace(0, 1.0)
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+
+        htf_supports = [("PDL", pdl), ("PWL", pwl), ("20D Low", s20l)]
+        htf_resists = [("PDH", pdh), ("PWH", pwh), ("20D High", s20h)]
+
+        impulse = None  # (mode, dir, lvl_name, lvl_px, imp_vol, imp_idx, imp_rvol)
+        pb_bar = None   # (pb_h, pb_l, pb_v, pb_i)
+        confirmed = None
+
+        for i in range(1, min(len(g), 45)):
+            b = g.iloc[i]
+            o, h, l, cl, v, vw = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"]), float(b["volume"]), float(b["vwap"])
+            rng = max(1e-6, h - l)
+            body_pct = abs(cl - o) / rng
+            avg_v5 = float(g["volume"].iloc[max(0, i - 5) : i].mean()) or 1.0
+            rvol = round(v / max(1.0, avg_v5), 2)
+
+            if impulse is None:
+                lo3 = float(g["low"].iloc[max(0, i - 3) : i + 1].min())
+                hi3 = float(g["high"].iloc[max(0, i - 3) : i + 1].max())
+                for lname, sup in htf_supports:
+                    if lo3 < sup and cl > sup and cl > o and body_pct >= 0.45 and rvol >= 1.3:
+                        impulse = ("REV", "LONG", lname, sup, v, i, rvol)
+                        break
+                if impulse is None:
+                    for lname, res in htf_resists:
+                        if hi3 > res and cl < res and cl < o and body_pct >= 0.45 and rvol >= 1.3:
+                            impulse = ("REV", "SHORT", lname, res, v, i, rvol)
+                            break
+                prev_c = float(g.iloc[i - 1]["close"])
+                if impulse is None:
+                    for lname, res in htf_resists:
+                        if prev_c <= res < cl and cl > o and cl > vw and body_pct >= 0.55 and (1.3 <= rvol < 2.5):
+                            impulse = ("CONT", "LONG", lname, res, v, i, rvol)
+                            break
+                if impulse is None:
+                    for lname, sup in htf_supports:
+                        if prev_c >= sup > cl and cl < o and cl < vw and body_pct >= 0.55 and (1.3 <= rvol < 2.5):
+                            impulse = ("CONT", "SHORT", lname, sup, v, i, rvol)
+                            break
+                continue
+
+            mode, d_dir, lname, lvl_px, imp_v, imp_i, imp_rvol = impulse
+            if i - imp_i > 5:
+                impulse = None
+                pb_bar = None
+                continue
+
+            if pb_bar is None:
+                is_pb = (
+                    (d_dir == "LONG" and (cl <= o or l < float(g.iloc[i - 1]["low"])) and cl >= lvl_px * 0.998 and v < imp_v * 0.85)
+                    or (d_dir == "SHORT" and (cl >= o or h > float(g.iloc[i - 1]["high"])) and cl <= lvl_px * 1.002 and v < imp_v * 0.85)
+                )
+                if is_pb:
+                    pb_bar = (h, l, v, i)
+                continue
+
+            pb_h, pb_l, pb_v, pb_i = pb_bar
+            if i - pb_i > 2:
+                if v < imp_v * 0.85 and ((d_dir == "LONG" and cl >= lvl_px * 0.998) or (d_dir == "SHORT" and cl <= lvl_px * 1.002)):
+                    pb_bar = (min(pb_h, h) if d_dir == "LONG" else pb_h, max(pb_l, l) if d_dir == "SHORT" else pb_l, v, i)
+                else:
+                    impulse = None
+                    pb_bar = None
+                continue
+
+            conf_ok = (
+                (d_dir == "LONG" and cl > pb_h and cl > o and cl > vw and v > pb_v)
+                or (d_dir == "SHORT" and cl < pb_l and cl < o and cl < vw and v > pb_v)
+            )
+            if conf_ok:
+                sl = round(max(min(pb_l * 0.9985, cl * 0.992), cl * 0.990), 2) if d_dir == "LONG" else round(min(max(pb_h * 1.0015, cl * 1.008), cl * 1.010), 2)
+                risk = max(0.2, cl - sl) if d_dir == "LONG" else max(0.2, sl - cl)
+                t1_1r = round(cl + 1.0 * risk if d_dir == "LONG" else cl - 1.0 * risk, 2)
+                t1_15r = round(cl + 1.5 * risk if d_dir == "LONG" else cl - 1.5 * risk, 2)
+
+                h10, h15, hsl, hit_t = False, False, False, ""
+                for _, fb in g.iloc[i + 1 :].iterrows():
+                    if (d_dir == "LONG" and float(fb["low"]) <= sl) or (d_dir == "SHORT" and float(fb["high"]) >= sl):
+                        hsl = True
+                        hit_t = str(fb["hhmm"])
+                        break
+                    if not h10 and ((d_dir == "LONG" and float(fb["high"]) >= t1_1r) or (d_dir == "SHORT" and float(fb["low"]) <= t1_1r)):
+                        h10 = True
+                        if not hit_t:
+                            hit_t = str(fb["hhmm"])
+                    if (d_dir == "LONG" and float(fb["high"]) >= t1_15r) or (d_dir == "SHORT" and float(fb["low"]) <= t1_15r):
+                        h15 = True
+                        hit_t = str(fb["hhmm"])
+                        break
+
+                ltp = float(g["close"].iloc[-1])
+                pnl_pct = round(((ltp - cl) / cl * 100.0) if d_dir == "LONG" else ((cl - ltp) / cl * 100.0), 2)
+                if hsl:
+                    out_lbl = f"❌ SL ({hit_t})"
+                elif h15:
+                    out_lbl = f"✅ 1.5R ({hit_t})"
+                elif h10:
+                    out_lbl = f"🟢 1R Hit ({hit_t})"
+                else:
+                    out_lbl = f"⚡ Live ({pnl_pct:+.2f}%)"
+
+                sec_vals = sec_bar_moves[sec].get(i, [])
+                sec_avg = round(sum(sec_vals) / len(sec_vals), 2) if sec_vals else 0.0
+                sec_ok = (d_dir == "LONG" and sec_avg >= 0.30) or (d_dir == "SHORT" and sec_avg <= -0.30)
+
+                confirmed = {
+                    "symbol": sym,
+                    "sector": sec,
+                    "stage": "PULLBACK_CONFIRMED",
+                    "mode": mode,
+                    "direction": d_dir,
+                    "signal": "BUY CE" if d_dir == "LONG" else "BUY PE",
+                    "level_name": lname,
+                    "level_price": round(lvl_px, 2),
+                    "trigger_time": f"{b['hhmm']} IST",
+                    "epoch_ts": int(b["ts"]),
+                    "rvol": rvol,
+                    "sec_aligned": sec_ok,
+                    "entry_price": round(cl, 2),
+                    "stop_loss": sl,
+                    "target_1r": t1_1r,
+                    "target_15r": t1_15r,
+                    "outcome_label": out_lbl,
+                    "h10": h10,
+                    "h15": h15,
+                    "hsl": hsl,
+                }
+                break
+
+        if confirmed:
+            items.append(confirmed)
+        elif impulse is not None:
+            mode, d_dir, lname, lvl_px, imp_v, imp_i, imp_rvol = impulse
+            if (len(g) - 1 - imp_i) <= 6:
+                b_imp = g.iloc[imp_i]
+                items.append({
+                    "symbol": sym,
+                    "sector": sec,
+                    "stage": "ARMED",
+                    "mode": mode,
+                    "direction": d_dir,
+                    "signal": "WAIT PB CE" if d_dir == "LONG" else "WAIT PB PE",
+                    "level_name": lname,
+                    "level_price": round(lvl_px, 2),
+                    "trigger_time": f"{b_imp['hhmm']} IST",
+                    "epoch_ts": int(b_imp["ts"]),
+                    "rvol": imp_rvol,
+                    "sec_aligned": False,
+                    "entry_price": round(float(g["close"].iloc[-1]), 2),
+                    "stop_loss": round(lvl_px, 2),
+                    "target_1r": 0.0,
+                    "target_15r": 0.0,
+                    "outcome_label": "⏳ Waiting Pullback",
+                    "h10": False,
+                    "h15": False,
+                    "hsl": False,
+                })
+        else:
+            ltp = float(g["close"].iloc[-1])
+            for lname, lpx in (htf_supports + htf_resists):
+                if lpx > 0 and abs(ltp - lpx) / lpx <= 0.0035:
+                    items.append({
+                        "symbol": sym,
+                        "sector": sec,
+                        "stage": "MONITORING",
+                        "mode": "ZONE",
+                        "direction": "NEUTRAL",
+                        "signal": "WATCH",
+                        "level_name": lname,
+                        "level_price": round(lpx, 2),
+                        "trigger_time": f"{g['hhmm'].iloc[-1]} IST",
+                        "epoch_ts": int(g["ts"].iloc[-1]),
+                        "rvol": 1.0,
+                        "sec_aligned": False,
+                        "entry_price": round(ltp, 2),
+                        "stop_loss": 0.0,
+                        "target_1r": 0.0,
+                        "target_15r": 0.0,
+                        "outcome_label": f"👀 Near {lname}",
+                        "h10": False,
+                        "h15": False,
+                        "hsl": False,
+                    })
+                    break
+
+    stage_rank = {"PULLBACK_CONFIRMED": 0, "ARMED": 1, "MONITORING": 2}
+    items.sort(key=lambda x: (stage_rank.get(x["stage"], 9), -x["epoch_ts"]))
+
+    conf_list = [x for x in items if x["stage"] == "PULLBACK_CONFIRMED"]
+    return {
+        "ok": True,
+        "target_date": target_date,
+        "items": items,
+        "summary": {
+            "confirmed": len(conf_list),
+            "armed": sum(1 for x in items if x["stage"] == "ARMED"),
+            "monitoring": sum(1 for x in items if x["stage"] == "MONITORING"),
+            "h10": sum(1 for x in conf_list if x["h10"]),
+            "h15": sum(1 for x in conf_list if x["h15"]),
+            "hsl": sum(1 for x in conf_list if x["hsl"]),
+        },
+    }
+
+
+async def get_htf_pullback_monitor(target_date: str | None = None) -> dict[str, Any]:
+    import time as _time
+    key = target_date or "__latest__"
+    cached = _HTF_PB_CACHE.get(key)
+    if cached and (_time.monotonic() - cached[0]) < 60.0:
+        return cached[1]
+    res = await asyncio.to_thread(_compute_htf_pullback_monitor_sync, target_date)
+    if res.get("ok"):
+        _HTF_PB_CACHE[key] = (_time.monotonic(), res)
+    return res
+
+
 async def get_coil_radar(target_date: str | None = None) -> dict[str, Any]:
     import time as _time
     key = target_date or "__latest__"

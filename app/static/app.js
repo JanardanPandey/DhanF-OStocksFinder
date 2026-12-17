@@ -1274,6 +1274,15 @@
       const allLiqCount = setups.length;
       const revLiqCount = setups.filter((s) => s.is_confirmed_reversal).length;
       const boLiqCount = setups.filter((s) => s.is_confirmed_breakout).length;
+      const htfCard = document.getElementById('htf-pb-monitor-card');
+      if (htfCard) {
+        if (state.liqPreset === 'CONFIRMED_REVERSALS') {
+          htfCard.hidden = false;
+          loadHtfPbMonitor(data.trade_date || selectedDate).catch(() => {});
+        } else {
+          htfCard.hidden = true;
+        }
+      }
       if (state.liqPreset === 'CONFIRMED_REVERSALS') {
         setups = setups.filter((s) => s.is_confirmed_reversal === true);
         setups.sort((a, b) => (Number(b.is_max_acc_reversal ? 1 : 0) - Number(a.is_max_acc_reversal ? 1 : 0)) || ((b.epoch_ts || 0) - (a.epoch_ts || 0)));
@@ -2810,6 +2819,81 @@
     });
   }
 
+  function renderHtfPbMonitor(data) {
+    if (!data || !data.ok) return;
+    state.htfPbLastData = data;
+    const sum = data.summary || {};
+    const statsEl = document.getElementById('htf-pb-stats');
+    if (statsEl) {
+      statsEl.textContent = `${sum.confirmed || 0} Confirmed (${sum.h10 || 0} 1R · ${sum.hsl || 0} SL) · ${sum.armed || 0} Armed · ${sum.monitoring || 0} Monitoring`;
+    }
+    const stageFilter = document.getElementById('htf-pb-stage-filter')?.value || 'ALL';
+    let rows = data.items || [];
+    if (stageFilter !== 'ALL') rows = rows.filter((r) => r.stage === stageFilter);
+
+    const tbody = document.getElementById('htf-pb-tbody');
+    if (!tbody) return;
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="9" class="muted">No stocks in this HTF stage for the selected date.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map((r) => {
+      const stageBadge = r.stage === 'PULLBACK_CONFIRMED'
+        ? '<span class="badge tag-long">✅ CONFIRMED</span>'
+        : (r.stage === 'ARMED' ? '<span class="badge">⏳ ARMED</span>' : '<span class="badge">👀 MONITORING</span>');
+      const sigBadge = r.direction === 'LONG'
+        ? `<span class="badge tag-long">${escapeHtml(r.mode)} · ${escapeHtml(r.signal)}</span>`
+        : (r.direction === 'SHORT'
+          ? `<span class="badge tag-short">${escapeHtml(r.mode)} · ${escapeHtml(r.signal)}</span>`
+          : `<span class="muted">${escapeHtml(r.signal)}</span>`);
+      const lvlTxt = r.target_1r > 0
+        ? `E: ₹${Number(r.entry_price || 0).toFixed(2)} · SL: ${Number(r.stop_loss || 0).toFixed(2)}<br><span class="muted">1R: ${Number(r.target_1r).toFixed(2)} · 1.5R: ${Number(r.target_15r).toFixed(2)}</span>`
+        : `LTP: ₹${Number(r.entry_price || 0).toFixed(2)}`;
+      return `
+        <tr>
+          <td class="mono">${escapeHtml(r.trigger_time)}</td>
+          <td><strong>${escapeHtml(r.symbol)}</strong> <span class="sector-pill">${escapeHtml(r.sector)}</span></td>
+          <td>${stageBadge}</td>
+          <td>${sigBadge}</td>
+          <td class="mono">${escapeHtml(r.level_name)} (₹${Number(r.level_price || 0).toFixed(2)})</td>
+          <td class="mono">${r.rvol}x</td>
+          <td class="mono" style="font-size:0.78rem;">${lvlTxt}</td>
+          <td><strong>${escapeHtml(r.outcome_label)}</strong></td>
+          <td>
+            <div class="row-actions" style="gap:0.25rem;">
+              <button type="button" class="btn btn-sm htf-pb-ch" data-sym="${escapeHtml(r.symbol)}" data-dir="${escapeHtml(r.direction)}" data-ep="${r.entry_price}" data-sl="${r.stop_loss}" data-t1="${r.target_1r}" data-t2="${r.target_15r}" title="Chart">📊</button>
+              <button type="button" class="btn btn-sm htf-pb-oc" data-sym="${escapeHtml(r.symbol)}" title="Option Chain">⛓</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('.htf-pb-ch').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openChartModal(btn.dataset.sym, '5m', {
+          symbol: btn.dataset.sym,
+          direction: btn.dataset.dir,
+          entry_price: Number(btn.dataset.ep || 0),
+          stop_loss: Number(btn.dataset.sl || 0),
+          target_1: Number(btn.dataset.t1 || 0),
+          target_2: Number(btn.dataset.t2 || 0),
+          playbook: 'HTF_PULLBACK_CONFIRM',
+        });
+      });
+    });
+    tbody.querySelectorAll('.htf-pb-oc').forEach((btn) => {
+      btn.addEventListener('click', () => openOptionChainModal(btn.dataset.sym));
+    });
+  }
+
+  async function loadHtfPbMonitor(explicitDate = null) {
+    const qs = new URLSearchParams();
+    if (explicitDate) qs.set('trade_date', explicitDate);
+    const data = await api(`/api/liquidity/htf-monitor?${qs.toString()}`);
+    renderHtfPbMonitor(data);
+  }
+
   async function loadSmartMoneyRadar(explicitDate = null) {
     const qs = new URLSearchParams();
     if (explicitDate) qs.set('trade_date', explicitDate);
@@ -2825,6 +2909,9 @@
   }
 
   function wireEvents() {
+    document.getElementById('htf-pb-stage-filter')?.addEventListener('change', () => {
+      if (state.htfPbLastData) renderHtfPbMonitor(state.htfPbLastData);
+    });
     document.getElementById('btn-scan').addEventListener('click', async () => {
       const btn = document.getElementById('btn-scan');
       btn.disabled = true;

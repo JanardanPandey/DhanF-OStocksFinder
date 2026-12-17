@@ -266,6 +266,12 @@ async def get_smart_money_radar_api(trade_date: str | None = None) -> dict[str, 
     return await get_smart_money_radar(target_date=trade_date)
 
 
+@app.get("/api/liquidity/htf-monitor")
+async def get_htf_monitor_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.sector_pulse_engine import get_htf_pullback_monitor
+    return await get_htf_pullback_monitor(target_date=trade_date)
+
+
 @app.get("/api/iv/snapshots")
 async def get_iv_snapshots_api(trade_date: str | None = None, symbol: str | None = None) -> dict[str, Any]:
     with db.connect() as conn:
