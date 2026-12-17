@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm22" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm23" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261217_sm22" defer></script>
+  <script src="/static/app.js?v=20261217_sm23" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -475,19 +475,8 @@
           <div class="card" id="htf-pb-monitor-card" hidden style="margin-bottom:1rem;border-top:3px solid var(--bull);">
             <div class="card-header">
               <div>
-                <h2 style="margin:0;">🎯 3-Stage HTF Zone &amp; Pullback Confirm <span id="htf-pb-stats" class="badge tag-long">0 Confirmed</span></h2>
-                <p class="muted" style="margin:0.2rem 0 0 0;">Stage 1: Monitoring @ HTF S&amp;R → Stage 2: Pattern + Vol Surge Armed → Stage 3: Low-Vol Pullback Confirmed (1R &amp; 1.5R Targets).</p>
-              </div>
-              <div class="row-actions">
-                <div class="filter-group">
-                  <label for="htf-pb-stage-filter">Stage</label>
-                  <select id="htf-pb-stage-filter">
-                    <option value="ALL" selected>All Stages</option>
-                    <option value="PULLBACK_CONFIRMED">✅ Pullback Confirmed</option>
-                    <option value="ARMED">⏳ Armed (Wait Pullback)</option>
-                    <option value="MONITORING">👀 Monitoring @ HTF</option>
-                  </select>
-                </div>
+                <h2 style="margin:0;">🎯 HTF Zone + Pullback Confirmed Only <span id="htf-pb-stats" class="badge tag-long">0 Confirmed</span></h2>
+                <p class="muted" style="margin:0.2rem 0 0 0;">Only Confirmed Setups Shown (Monitoring &amp; Armed states stored in DB only).</p>
               </div>
             </div>
             <div class="table-wrapper" style="max-height:360px;overflow:auto;">
@@ -913,10 +902,9 @@
                   <label for="sm-mode-filter">Filter</label>
                   <select id="sm-mode-filter">
                     <option value="COIL_ALIGNED" selected>💎 2D+ Coil &amp; Sector Aligned (Best)</option>
-                    <option value="ALL">All Institutional Footprints</option>
+                    <option value="ALL">All Confirmed Footprints</option>
                     <option value="ACCUMULATION">🟢 Accumulation (BUY CE)</option>
                     <option value="DISTRIBUTION">🔴 Distribution (BUY PE)</option>
-                    <option value="STEALTH_BUILD">👀 Stealth Build (Pre-Breakout)</option>
                   </select>
                 </div>
                 <label style="display:inline-flex;align-items:center;gap:0.35rem;font-size:0.78rem;cursor:pointer;">
@@ -938,10 +926,6 @@
               <div class="breadth-metric">
                 <span class="kpi-label">Distribution (PE)</span>
                 <strong id="sm-kpi-dist" class="neg">0</strong>
-              </div>
-              <div class="breadth-metric">
-                <span class="kpi-label">Stealth Coil Watch</span>
-                <strong id="sm-kpi-stealth">0</strong>
               </div>
               <div class="breadth-metric">
                 <span class="kpi-label">Session 1.5R / SL</span>

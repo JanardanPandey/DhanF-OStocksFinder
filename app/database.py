@@ -320,6 +320,21 @@ class Database:
                     source TEXT NOT NULL DEFAULT 'DHAN_LIVE',
                     PRIMARY KEY (ts, symbol)
                 );
+
+                CREATE TABLE IF NOT EXISTS htf_monitor_snapshots (
+                    trade_date TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    source_tab TEXT NOT NULL,
+                    stage TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    level_name TEXT NOT NULL DEFAULT '',
+                    level_price REAL NOT NULL DEFAULT 0.0,
+                    trigger_time TEXT NOT NULL DEFAULT '',
+                    rvol REAL NOT NULL DEFAULT 0.0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (trade_date, symbol, source_tab)
+                );
                 """
             )
             try:

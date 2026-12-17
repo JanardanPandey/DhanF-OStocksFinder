@@ -1206,47 +1206,33 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
             matched = True
             break
 
-        # Stealth Pre-Accumulation Watch: 2D+ Coil with rising RVOL (>=1.2x) near PDH/PDL
+        # Stealth Pre-Accumulation Watch: 2D+ Coil with rising RVOL (>=1.2x) near PDH/PDL (stored in DB only, not shown on UI)
         if not matched and coil_days >= 2:
             last_i = len(g) - 1
             cum_vol = float(g["volume"].sum())
-            cum_to_cr = round(float((g["close"] * g["volume"]).sum()) / 1e7, 2)
             exp_vol = p10_vol * ((last_i + 1) / 75.0)
             rvol_day = round(cum_vol / max(1.0, exp_vol), 2)
             if rvol_day >= 1.2:
-                sec_vals = sec_bar_moves[sec].get(last_i, [])
-                sec_avg = round(sum(sec_vals) / len(sec_vals), 2) if sec_vals else 0.0
                 vw_last = float(g["vwap"].iloc[-1])
                 bias = "LONG" if t_c >= vw_last else "SHORT"
-                sec_ok = (bias == "LONG" and sec_avg >= 0.30) or (bias == "SHORT" and sec_avg <= -0.30)
-                sm_score = min(90, int(round(min(30.0, rvol_day * 10.0) + 25.0 + (15.0 if sec_ok else 0.0) + min(10.0, cum_to_cr * 0.2))))
-                signals.append({
-                    "symbol": sym,
-                    "sector": sec,
-                    "mode": "STEALTH_BUILD",
-                    "signal": "WATCH CE" if bias == "LONG" else "WATCH PE",
-                    "direction": bias,
-                    "coil_days": coil_days,
-                    "is_coil_aligned": bool(sec_ok),
-                    "sec_aligned": sec_ok,
-                    "sec_avg_pct": sec_avg,
-                    "rvol_day": rvol_day,
-                    "turnover_cr": cum_to_cr,
-                    "d1_clv": d1_clv,
-                    "gap_pct": gap_pct,
-                    "trigger_time": f"{g['hhmm'].iloc[-1]} IST",
-                    "epoch_ts": int(g["ts"].iloc[-1]),
-                    "entry_price": round(pdh if bias == "LONG" else pdl, 2),
-                    "stop_loss": round(vw_last, 2),
-                    "target_1": round((pdh * 1.012) if bias == "LONG" else (pdl * 0.988), 2),
-                    "ltp": round(t_c, 2),
-                    "change_pct": chg_pct,
-                    "fut_buildup": oi_info["buildup"],
-                    "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
-                    "sm_score": sm_score,
-                    "outcome": "WATCH",
-                    "outcome_label": f"👀 Coil {coil_days}D ({chg_pct:+.2f}%)",
-                })
+                try:
+                    with db.connect() as conn:
+                        conn.execute(
+                            """
+                            INSERT OR REPLACE INTO htf_monitor_snapshots
+                            (trade_date, symbol, source_tab, stage, mode, direction, level_name, level_price, trigger_time, rvol, updated_at)
+                            VALUES (?, ?, 'SMART_MONEY', 'STEALTH_BUILD', 'COIL_WATCH', ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                target_date, sym, bias,
+                                f"{coil_days}D Coil", round(pdh if bias == "LONG" else pdl, 2),
+                                f"{g['hhmm'].iloc[-1]} IST", rvol_day,
+                                now_ist.isoformat(timespec="seconds"),
+                            ),
+                        )
+                        conn.commit()
+                except Exception:
+                    pass
 
     signals.sort(key=lambda x: (-int(x["is_coil_aligned"]), -x["sm_score"], -x["rvol_day"]))
 
@@ -1534,14 +1520,35 @@ def _compute_htf_pullback_monitor_sync(target_date: str | None = None) -> dict[s
                     })
                     break
 
-    stage_rank = {"PULLBACK_CONFIRMED": 0, "ARMED": 1, "MONITORING": 2}
-    items.sort(key=lambda x: (stage_rank.get(x["stage"], 9), -x["epoch_ts"]))
+    # Save all 3 stages (PULLBACK_CONFIRMED, ARMED, MONITORING) to DB for internal tracking;
+    # return ONLY confirmed setups to the UI.
+    try:
+        now_iso = now_ist.isoformat(timespec="seconds")
+        with db.connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO htf_monitor_snapshots
+                (trade_date, symbol, source_tab, stage, mode, direction, level_name, level_price, trigger_time, rvol, updated_at)
+                VALUES (?, ?, 'HTF_MONITOR', ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        target_date, x["symbol"], x["stage"], x["mode"], x["direction"],
+                        x["level_name"], x["level_price"], x["trigger_time"], x["rvol"], now_iso,
+                    )
+                    for x in items
+                ],
+            )
+            conn.commit()
+    except Exception:
+        pass
 
     conf_list = [x for x in items if x["stage"] == "PULLBACK_CONFIRMED"]
+    conf_list.sort(key=lambda x: -x["epoch_ts"])
     return {
         "ok": True,
         "target_date": target_date,
-        "items": items,
+        "items": conf_list,
         "summary": {
             "confirmed": len(conf_list),
             "armed": sum(1 for x in items if x["stage"] == "ARMED"),

@@ -2745,7 +2745,6 @@
     setEl('sm-kpi-total', String(rows.length));
     setEl('sm-kpi-acc', String(rows.filter((r) => r.mode === 'ACCUMULATION').length));
     setEl('sm-kpi-dist', String(rows.filter((r) => r.mode === 'DISTRIBUTION').length));
-    setEl('sm-kpi-stealth', String(rows.filter((r) => r.mode === 'STEALTH_BUILD').length));
     const resRows = rows.filter((r) => r.outcome === 'TARGET_HIT' || r.outcome === 'STOPPED_OUT');
     const tHits = resRows.filter((r) => r.outcome === 'TARGET_HIT').length;
     const sHits = resRows.filter((r) => r.outcome === 'STOPPED_OUT').length;
@@ -2825,11 +2824,9 @@
     const sum = data.summary || {};
     const statsEl = document.getElementById('htf-pb-stats');
     if (statsEl) {
-      statsEl.textContent = `${sum.confirmed || 0} Confirmed (${sum.h10 || 0} 1R · ${sum.hsl || 0} SL) · ${sum.armed || 0} Armed · ${sum.monitoring || 0} Monitoring`;
+      statsEl.textContent = `${sum.confirmed || 0} Confirmed (${sum.h10 || 0} 1R · ${sum.hsl || 0} SL)`;
     }
-    const stageFilter = document.getElementById('htf-pb-stage-filter')?.value || 'ALL';
-    let rows = data.items || [];
-    if (stageFilter !== 'ALL') rows = rows.filter((r) => r.stage === stageFilter);
+    const rows = (data.items || []).filter((r) => r.stage === 'PULLBACK_CONFIRMED');
 
     const tbody = document.getElementById('htf-pb-tbody');
     if (!tbody) return;
