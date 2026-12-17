@@ -1977,30 +1977,22 @@ def _scan_ai_sniper_setups_impl(
             chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or (not allow_gap_over_3pct and move_pdc_pct >= 3.0))
 
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_r4 or pivot_lp_l or cluster_bo_l or p_to_r2 or ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
-                    "Camarilla R4 Cross" if fresh_r4
-                    else ("Pivot Launchpad" if pivot_lp_l
-                    else ("Tight Cluster BO" if cluster_bo_l
-                    else ("Pivot P→R2 Cross" if p_to_r2
-                    else ("Call Wall Squeeze" if ce_sqz
+                    "Call Wall Squeeze" if ce_sqz
                     else ("Put Wall Defense" if pe_def
                     else ("5M Open-Drive" if od_l
                     else ("Early Staircase Momentum" if stair_l
-                    else "Contraction Breakout")))))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("LONG", tt, None, None))
-            if c >= min_ltp and not chasing_extended and t <= 12 and (fresh_s4 or pivot_lp_s or cluster_bo_s or p_to_s2 or pe_sqz or ce_def or od_s or hold_s4 or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
                 tt = (
-                    "Camarilla S4 Cross" if fresh_s4
-                    else ("Pivot Launchpad" if pivot_lp_s
-                    else ("Tight Cluster BO" if cluster_bo_s
-                    else ("Pivot P→S2 Cross" if p_to_s2
-                    else ("Put Wall Squeeze" if pe_sqz
+                    "Put Wall Squeeze" if pe_sqz
                     else ("Call Wall Defense" if ce_def
                     else ("5M Open-Drive" if od_s
                     else ("Early Staircase Momentum" if stair_s
-                    else ("Contraction Breakout" if (contr_bo_s and base_hold_s) else "Camarilla S4 Hold"))))))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("SHORT", tt, None, None))
             if lvp_hit is not None:
@@ -2053,15 +2045,7 @@ def _scan_ai_sniper_setups_impl(
                 base_sc = int(ai_res["confluence_score"])
                 stack_bonus = (12 if len(stack) >= 3 else (8 if len(stack) == 2 else 0))
                 sc = min(99, base_sc + stack_bonus)
-                is_pivot_cross_tt = tt in (
-                    "Camarilla R4 Cross",
-                    "Camarilla S4 Cross",
-                    "Pivot P→R2 Cross",
-                    "Pivot P→S2 Cross",
-                    "Pivot Launchpad",
-                    "Tight Cluster BO",
-                )
-                if sc < min_score and tt != "Lowest-Vol Pullback" and not is_pivot_cross_tt:
+                if sc < min_score and tt != "Lowest-Vol Pullback":
                     continue
                 drvs_list = list(ai_res["key_drivers"])
                 if len(stack) >= 2:

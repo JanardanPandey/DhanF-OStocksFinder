@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Dhan SMC Setup Desk — Order Block, Trend &amp; S/R Paper Trader</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm25" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261217_sm26" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js" defer></script>
-  <script src="/static/app.js?v=20261217_sm25" defer></script>
+  <script src="/static/app.js?v=20261217_sm26" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -73,9 +73,6 @@
         </button>
         <button type="button" role="tab" id="tab-lvp" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="LVP">
           📉 Low-Vol Pullback (<span id="tab-lvp-count">0</span>)
-        </button>
-        <button type="button" role="tab" id="tab-pivot-cross" aria-selected="false" tabindex="-1" data-panel="panel-ai" data-ai-preset="PIVOT_CROSS">
-          🔀 VWAP×Pivot R2/S2/R4/S4 (<span id="tab-pivot-count">0</span>)
         </button>
         <button type="button" role="tab" id="tab-tradefinder" aria-selected="false" tabindex="-1" data-panel="panel-tradefinder">
           ⚡ TradeFinder &amp; Sector Pulse (<span id="tab-tf-count">0</span>)
@@ -568,7 +565,6 @@
                     <option value="BEST_OF_DAY">🏆 Best of the Day (Early) Only</option>
                     <option value="OPTION_BUYER_SNIPER">🎯 Option Buyer Sniper (Pure ML + Stacked)</option>
                     <option value="LVP">📉 Lowest-Vol Pullback Only</option>
-                    <option value="PIVOT_CROSS">🔀 VWAP Crossing Pivot R2/S2/R4/S4 Only</option>
                     <option value="GRADE_A">Grade A &amp; Above (≥60%) 🔥</option>
                     <option value="GRADE_A_PLUS">Grade A+ Only (≥75%) 🚀</option>
                   </select>

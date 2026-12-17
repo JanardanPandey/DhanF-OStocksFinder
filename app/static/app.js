@@ -152,7 +152,6 @@
             ALL: '🤖 360° Institutional AI Confluence Command Center',
             OPTION_BUYER_SNIPER: '🎯 Option Buyer Sniper (Pure ML ≥65% + Stacked / LVP)',
             LVP: '📉 Lowest-Vol Pullback Strategy (09:30–10:30 Continuation)',
-            PIVOT_CROSS: '🔀 VWAP Crossing Pivot R2 / S2 / R4 / S4 (Exact Crossover Entries)',
           };
           captionEl.textContent = titles[tab.dataset.aiPreset || 'ALL'] || titles.ALL;
         }
@@ -1541,13 +1540,6 @@
       if (tabOptEl) tabOptEl.textContent = allSetups.filter((s) => Boolean(s.is_option_buyer_sniper)).length;
       const tabLvpEl = document.getElementById('tab-lvp-count');
       if (tabLvpEl) tabLvpEl.textContent = allSetups.filter((s) => Boolean(s.is_lvp) || _hasSetupMatch(s, ['lowest-vol pullback'])).length;
-      const PIVOT_CROSS_KEYS = ['camarilla r4 cross', 'camarilla s4 cross', 'pivot p→r2 cross', 'pivot p→s2 cross', 'pivot launchpad', 'tight cluster bo'];
-      const _isPivotCrossSetup = (s) => {
-        const sn = String(s.setup_name || '').toLowerCase();
-        return PIVOT_CROSS_KEYS.some((kw) => sn.includes(kw));
-      };
-      const tabPivotEl = document.getElementById('tab-pivot-count');
-      if (tabPivotEl) tabPivotEl.textContent = allSetups.filter((s) => _isPivotCrossSetup(s)).length;
 
       const regimeEl = document.getElementById('ai-regime-text');
       const breadthEl = document.getElementById('ai-kpi-breadth');
@@ -1575,8 +1567,6 @@
         displaySetups = displaySetups.filter((s) => Boolean(s.is_option_buyer_sniper));
       } else if (selectedGrade === 'LVP') {
         displaySetups = displaySetups.filter((s) => Boolean(s.is_lvp) || _hasSetupMatch(s, ['lowest-vol pullback']));
-      } else if (selectedGrade === 'PIVOT_CROSS') {
-        displaySetups = displaySetups.filter((s) => _isPivotCrossSetup(s));
       } else if (selectedGrade === 'GRADE_A_PLUS') {
         displaySetups = displaySetups.filter((s) => (s.ai_score || 0) >= 75);
       } else if (selectedGrade === 'GRADE_A') {
