@@ -306,6 +306,12 @@ async def get_iv_snapshots_api(trade_date: str | None = None, symbol: str | None
     return {"ok": True, "items": [dict(r) for r in rows]}
 
 
+@app.get("/api/oi/daily-analysis")
+async def get_oi_daily_analysis_api(trade_date: str | None = None) -> dict[str, Any]:
+    from app.market_recorder import analyze_daily_oi_vs_setups_sync
+    return await asyncio.to_thread(analyze_daily_oi_vs_setups_sync, trade_date)
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})

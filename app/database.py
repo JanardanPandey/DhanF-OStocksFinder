@@ -352,6 +352,25 @@ class Database:
                     character_type TEXT NOT NULL DEFAULT 'BALANCED',
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS option_oi_snapshots (
+                    trade_date TEXT NOT NULL,
+                    ts INTEGER NOT NULL,
+                    hhmm TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    spot_price REAL NOT NULL DEFAULT 0.0,
+                    atm_strike REAL NOT NULL DEFAULT 0.0,
+                    total_ce_oi INTEGER NOT NULL DEFAULT 0,
+                    total_pe_oi INTEGER NOT NULL DEFAULT 0,
+                    ce_chg_oi INTEGER NOT NULL DEFAULT 0,
+                    pe_chg_oi INTEGER NOT NULL DEFAULT 0,
+                    call_unwinding_cnt INTEGER NOT NULL DEFAULT 0,
+                    put_unwinding_cnt INTEGER NOT NULL DEFAULT 0,
+                    pcr REAL NOT NULL DEFAULT 1.0,
+                    oi_bias TEXT NOT NULL DEFAULT 'NEUTRAL',
+                    source TEXT NOT NULL DEFAULT 'DHAN_LIVE',
+                    PRIMARY KEY (ts, symbol)
+                );
                 """
             )
             try:

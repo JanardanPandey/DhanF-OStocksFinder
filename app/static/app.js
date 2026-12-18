@@ -2649,6 +2649,7 @@
                   ${b.overextended ? `<span class="badge" style="background:rgba(245,158,11,0.18);color:var(--warn-text);font-size:0.62rem;">⚠️ Ext ${b.ext_pct}%</span>` : ''}
                   ${Number(b.oi_spurt_pct || 0) >= 3 ? `<span class="badge tag-long" style="font-size:0.62rem;">⚡ OI +${b.oi_spurt_pct}%</span>` : (Number(b.oi_spurt_pct || 0) > 0 ? `<span class="badge" style="font-size:0.62rem;">OI +${b.oi_spurt_pct}%</span>` : '')}
                   ${Number(b.char_ai_prob || 0) >= 55 ? `<span class="badge tag-long" style="font-size:0.62rem;">🧠 AI ${b.char_ai_prob}%</span>` : (Number(b.char_ai_prob || 0) > 0 ? `<span class="badge" style="font-size:0.62rem;">AI ${b.char_ai_prob}%</span>` : '')}
+                  ${b.opt_oi_bias === 'BULLISH_OI' ? '<span class="badge tag-long" style="font-size:0.62rem;">🟢 OI Bull</span>' : (b.opt_oi_bias === 'BEARISH_OI' ? '<span class="badge tag-short" style="font-size:0.62rem;">🔴 OI Bear</span>' : '')}
                   ${b.char_type ? `<span class="muted" style="font-size:0.64rem;">${escapeHtml(b.char_type)}</span>` : ''}
                   <span class="muted" style="font-size:0.7rem;">${escapeHtml((b.fut_buildup || '').replace('_', ' '))}</span>
                 </div>
@@ -2840,11 +2841,14 @@
         ? `<span class="badge tag-long" style="font-size:0.66rem;">🧠 AI ${r.char_ai_prob}%</span>`
         : (Number(r.char_ai_prob || 0) > 0 ? `<span class="badge" style="font-size:0.66rem;">AI ${r.char_ai_prob}%</span>` : '');
       const charTypeTxt = r.char_type ? `<br><span class="muted" style="font-size:0.68rem;">${escapeHtml(r.char_type)}</span>` : '';
+      const oiBiasBadge = r.opt_oi_bias === 'BULLISH_OI'
+        ? ' <span class="badge tag-long" style="font-size:0.64rem;">🟢 OI Bull</span>'
+        : (r.opt_oi_bias === 'BEARISH_OI' ? ' <span class="badge tag-short" style="font-size:0.64rem;">🔴 OI Bear</span>' : '');
       return `
         <tr>
           <td class="mono">${escapeHtml(r.trigger_time)}</td>
           <td><strong>${escapeHtml(r.symbol)}</strong> <span class="sector-pill">${escapeHtml(r.sector)}</span>${charTypeTxt}</td>
-          <td>${stageBadge} ${charBadge}</td>
+          <td>${stageBadge} ${charBadge}${oiBiasBadge}</td>
           <td>${sigBadge}</td>
           <td class="mono">${escapeHtml(r.level_name)} (₹${Number(r.level_price || 0).toFixed(2)})</td>
           <td class="mono">${r.rvol}x</td>

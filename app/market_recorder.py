@@ -230,11 +230,30 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
     except Exception:
         pass
 
+    try:
+        from app.sector_pulse_engine import _compute_coil_radar_sync, _compute_htf_pullback_monitor_sync
+        co_res = await asyncio.to_thread(_compute_coil_radar_sync, trade_date)
+        for b in co_res.get("today_breakouts", [])[:10]:
+            s_u = str(b.get("symbol") or "").upper()
+            if s_u and s_u not in seen_iv:
+                seen_iv.add(s_u)
+                iv_syms.append(s_u)
+        htf_res = await asyncio.to_thread(_compute_htf_pullback_monitor_sync, trade_date)
+        for it in htf_res.get("items", [])[:10]:
+            s_u = str(it.get("symbol") or "").upper()
+            if s_u and s_u not in seen_iv:
+                seen_iv.add(s_u)
+                iv_syms.append(s_u)
+    except Exception:
+        pass
+
     iv_rows_to_save: List[tuple] = []
-    for sym in iv_syms[:25]:
+    oi_rows_to_save: List[tuple] = []
+    for sym in iv_syms[:30]:
         try:
             oc = await dhan_client.get_option_chain(sym)
-            if oc and oc.get("source") == "DHAN_LIVE":
+            src = str((oc or {}).get("source") or "")
+            if oc and src in ("DHAN_LIVE", "ANGEL_LIVE"):
                 oc_saved += 1
                 ce_iv = round(float(oc.get("atm_ce_iv") or 0.0), 2)
                 pe_iv = round(float(oc.get("atm_pe_iv") or 0.0), 2)
@@ -247,8 +266,28 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
                         float(oc.get("atm_strike") or 0.0),
                         ce_iv, pe_iv, avg_iv, iv_skew,
                         float(oc.get("pcr") or 1.0),
-                        str(oc.get("source") or "DHAN_LIVE"),
+                        src,
                     ))
+                strikes = oc.get("strikes") or []
+                tot_ce_oi = sum(int(st.get("ce_oi") or 0) for st in strikes)
+                tot_pe_oi = sum(int(st.get("pe_oi") or 0) for st in strikes)
+                tot_ce_chg = sum(int(st.get("ce_chg_oi") or 0) for st in strikes)
+                tot_pe_chg = sum(int(st.get("pe_chg_oi") or 0) for st in strikes)
+                ce_unw = len(oc.get("call_unwinding_strikes") or [])
+                pe_unw = len(oc.get("put_unwinding_strikes") or [])
+                if tot_pe_chg > tot_ce_chg or (ce_unw > pe_unw and tot_pe_chg >= 0):
+                    oi_bias = "BULLISH_OI"
+                elif tot_ce_chg > tot_pe_chg or (pe_unw > ce_unw and tot_ce_chg >= 0):
+                    oi_bias = "BEARISH_OI"
+                else:
+                    oi_bias = "NEUTRAL"
+                oi_rows_to_save.append((
+                    trade_date, snap_ts, hhmm, sym,
+                    float(oc.get("underlying_ltp") or 0.0),
+                    float(oc.get("atm_strike") or 0.0),
+                    tot_ce_oi, tot_pe_oi, tot_ce_chg, tot_pe_chg,
+                    ce_unw, pe_unw, float(oc.get("pcr") or 1.0), oi_bias, src,
+                ))
         except Exception:
             pass
         await asyncio.sleep(0.35)
@@ -269,6 +308,24 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
         except Exception:
             pass
 
+    oi_saved = 0
+    if oi_rows_to_save:
+        try:
+            with db.connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO option_oi_snapshots
+                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, total_ce_oi, total_pe_oi,
+                     ce_chg_oi, pe_chg_oi, call_unwinding_cnt, put_unwinding_cnt, pcr, oi_bias, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    oi_rows_to_save,
+                )
+                conn.commit()
+            oi_saved = len(oi_rows_to_save)
+        except Exception:
+            pass
+
     spurts_saved = await asyncio.to_thread(save_nse_oi_spurts_snapshot_sync, trade_date, snap_ts, hhmm)
     return {
         "ok": True,
@@ -276,6 +333,7 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
         "sectors": len(sector_moves),
         "oc_saved": oc_saved,
         "iv_saved": iv_saved,
+        "oi_saved": oi_saved,
         "spurts_saved": spurts_saved,
         "nifty_regime": nifty["nifty_regime"],
     }
@@ -365,3 +423,111 @@ def get_oi_spurts_map_sync(target_date: str) -> Dict[str, Dict[str, float]]:
     if not out and target_date == datetime.datetime.now(TZ_IST).date().isoformat():
         out = fetch_live_nse_oi_spurts_sync()
     return out
+
+
+def get_latest_option_oi_map_sync(target_date: str) -> Dict[str, Dict[str, Any]]:
+    """Return latest recorded Option Chain OI Change & Bias per symbol for target_date."""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT symbol, hhmm, ce_chg_oi, pe_chg_oi, call_unwinding_cnt, put_unwinding_cnt, pcr, oi_bias "
+                "FROM option_oi_snapshots WHERE trade_date = ? ORDER BY ts ASC",
+                (target_date,),
+            ).fetchall()
+        for r in rows:
+            out[str(r["symbol"]).upper()] = {
+                "hhmm": str(r["hhmm"]),
+                "ce_chg_oi": int(r["ce_chg_oi"] or 0),
+                "pe_chg_oi": int(r["pe_chg_oi"] or 0),
+                "call_unwinding_cnt": int(r["call_unwinding_cnt"] or 0),
+                "put_unwinding_cnt": int(r["put_unwinding_cnt"] or 0),
+                "pcr": round(float(r["pcr"] or 1.0), 2),
+                "oi_bias": str(r["oi_bias"] or "NEUTRAL"),
+            }
+    except Exception:
+        pass
+    return out
+
+
+def analyze_daily_oi_vs_setups_sync(target_date: str | None = None) -> Dict[str, Any]:
+    """Daily analysis comparing confirmed Coil + HTF Pullback setups against recorded OI Change & OI Spurts."""
+    if not target_date:
+        target_date = datetime.datetime.now(TZ_IST).date().isoformat()
+
+    oi_map = get_latest_option_oi_map_sync(target_date)
+    spurt_map = get_oi_spurts_map_sync(target_date)
+
+    from app.sector_pulse_engine import _compute_coil_radar_sync, _compute_htf_pullback_monitor_sync
+    co = _compute_coil_radar_sync(target_date)
+    htf = _compute_htf_pullback_monitor_sync(target_date)
+
+    records: List[Dict[str, Any]] = []
+    for b in co.get("today_breakouts", []):
+        sym = str(b.get("symbol") or "").upper()
+        d = str(b.get("direction") or "")
+        oi = oi_map.get(sym, {})
+        bias = oi.get("oi_bias", "NO_DATA")
+        oi_match = (d == "LONG" and bias == "BULLISH_OI") or (d == "SHORT" and bias == "BEARISH_OI")
+        oi_conflict = (d == "LONG" and bias == "BEARISH_OI") or (d == "SHORT" and bias == "BULLISH_OI")
+        records.append({
+            "source": f"COIL_{b.get('coil_days', 0)}D",
+            "symbol": sym,
+            "direction": d,
+            "trigger_time": b.get("trigger_time"),
+            "outcome": b.get("outcome"),
+            "oi_bias": bias,
+            "ce_chg_oi": oi.get("ce_chg_oi", 0),
+            "pe_chg_oi": oi.get("pe_chg_oi", 0),
+            "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
+            "oi_match": oi_match,
+            "oi_conflict": oi_conflict,
+        })
+
+    for it in htf.get("items", []):
+        sym = str(it.get("symbol") or "").upper()
+        d = str(it.get("direction") or "")
+        oi = oi_map.get(sym, {})
+        bias = oi.get("oi_bias", "NO_DATA")
+        oi_match = (d == "LONG" and bias == "BULLISH_OI") or (d == "SHORT" and bias == "BEARISH_OI")
+        oi_conflict = (d == "LONG" and bias == "BEARISH_OI") or (d == "SHORT" and bias == "BULLISH_OI")
+        out_status = "TARGET_HIT" if (it.get("h10") or it.get("h15")) else ("STOPPED_OUT" if it.get("hsl") else "OPEN")
+        records.append({
+            "source": f"HTF_{it.get('mode', 'REV')}",
+            "symbol": sym,
+            "direction": d,
+            "trigger_time": it.get("trigger_time"),
+            "outcome": out_status,
+            "oi_bias": bias,
+            "ce_chg_oi": oi.get("ce_chg_oi", 0),
+            "pe_chg_oi": oi.get("pe_chg_oi", 0),
+            "oi_spurt_pct": spurt_map.get(sym, {}).get("oi_spurt_pct", 0.0),
+            "oi_match": oi_match,
+            "oi_conflict": oi_conflict,
+        })
+
+    def _stats(sub: List[Dict[str, Any]]) -> Dict[str, Any]:
+        res = [x for x in sub if x["outcome"] in ("TARGET_HIT", "STOPPED_OUT")]
+        w = sum(1 for x in res if x["outcome"] == "TARGET_HIT")
+        l = sum(1 for x in res if x["outcome"] == "STOPPED_OUT")
+        return {
+            "total": len(sub),
+            "resolved": len(res),
+            "wins": w,
+            "losses": l,
+            "win_rate": round(w / len(res) * 100.0, 1) if res else 0.0,
+        }
+
+    return {
+        "ok": True,
+        "trade_date": target_date,
+        "oi_symbols_recorded": len(oi_map),
+        "spurts_symbols_recorded": len(spurt_map),
+        "summary": {
+            "all_setups": _stats(records),
+            "oi_confirmed": _stats([r for r in records if r["oi_match"]]),
+            "oi_conflict": _stats([r for r in records if r["oi_conflict"]]),
+            "spurt_3pct_plus": _stats([r for r in records if r["oi_spurt_pct"] >= 3.0]),
+        },
+        "items": records,
+    }
