@@ -250,81 +250,26 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
     iv_rows_to_save: List[tuple] = []
     oi_rows_to_save: List[tuple] = []
     for sym in iv_syms[:30]:
-        try:
-            oc = await dhan_client.get_option_chain(sym)
-            src = str((oc or {}).get("source") or "")
-            if oc and src in ("DHAN_LIVE", "ANGEL_LIVE"):
-                oc_saved += 1
-                ce_iv = round(float(oc.get("atm_ce_iv") or 0.0), 2)
-                pe_iv = round(float(oc.get("atm_pe_iv") or 0.0), 2)
-                if ce_iv > 0 or pe_iv > 0:
-                    avg_iv = round((ce_iv + pe_iv) / (2.0 if (ce_iv > 0 and pe_iv > 0) else 1.0), 2)
-                    iv_skew = round(pe_iv - ce_iv, 2) if (ce_iv > 0 and pe_iv > 0) else 0.0
-                    iv_rows_to_save.append((
-                        trade_date, snap_ts, hhmm, sym,
-                        float(oc.get("underlying_ltp") or 0.0),
-                        float(oc.get("atm_strike") or 0.0),
-                        ce_iv, pe_iv, avg_iv, iv_skew,
-                        float(oc.get("pcr") or 1.0),
-                        src,
-                    ))
-                strikes = oc.get("strikes") or []
-                tot_ce_oi = sum(int(st.get("ce_oi") or 0) for st in strikes)
-                tot_pe_oi = sum(int(st.get("pe_oi") or 0) for st in strikes)
-                tot_ce_chg = sum(int(st.get("ce_chg_oi") or 0) for st in strikes)
-                tot_pe_chg = sum(int(st.get("pe_chg_oi") or 0) for st in strikes)
-                ce_unw = len(oc.get("call_unwinding_strikes") or [])
-                pe_unw = len(oc.get("put_unwinding_strikes") or [])
-                if tot_pe_chg > tot_ce_chg or (ce_unw > pe_unw and tot_pe_chg >= 0):
-                    oi_bias = "BULLISH_OI"
-                elif tot_ce_chg > tot_pe_chg or (pe_unw > ce_unw and tot_ce_chg >= 0):
-                    oi_bias = "BEARISH_OI"
-                else:
-                    oi_bias = "NEUTRAL"
-                oi_rows_to_save.append((
-                    trade_date, snap_ts, hhmm, sym,
-                    float(oc.get("underlying_ltp") or 0.0),
-                    float(oc.get("atm_strike") or 0.0),
-                    tot_ce_oi, tot_pe_oi, tot_ce_chg, tot_pe_chg,
-                    ce_unw, pe_unw, float(oc.get("pcr") or 1.0), oi_bias, src,
-                ))
-        except Exception:
-            pass
+        iv_r, oi_r = await _fetch_single_stock_iv_oi(sym, trade_date, snap_ts, hhmm)
+        if iv_r or oi_r:
+            oc_saved += 1
+        if iv_r:
+            iv_rows_to_save.append(iv_r)
+        if oi_r:
+            oi_rows_to_save.append(oi_r)
         await asyncio.sleep(0.35)
 
-    if iv_rows_to_save:
-        try:
-            with db.connect() as conn:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO stock_iv_snapshots
-                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, ce_iv, pe_iv, avg_iv, iv_skew, pcr, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    iv_rows_to_save,
-                )
-                conn.commit()
-            iv_saved = len(iv_rows_to_save)
-        except Exception:
-            pass
+    iv_saved, oi_saved = _persist_iv_oi_rows(iv_rows_to_save, oi_rows_to_save)
 
-    oi_saved = 0
-    if oi_rows_to_save:
-        try:
-            with db.connect() as conn:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO option_oi_snapshots
-                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, total_ce_oi, total_pe_oi,
-                     ce_chg_oi, pe_chg_oi, call_unwinding_cnt, put_unwinding_cnt, pcr, oi_bias, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    oi_rows_to_save,
-                )
-                conn.commit()
-            oi_saved = len(oi_rows_to_save)
-        except Exception:
-            pass
+    # Background sweep for ALL remaining F&O stocks (~186+) so every stock gets 15m OI & IV
+    try:
+        from app.playbook_engine import is_valid_fno_symbol
+        all_fno = [str(i["symbol"]).upper() for i in db.get_instruments() if is_valid_fno_symbol(str(i.get("symbol") or ""))]
+        rem_syms = [s for s in all_fno if s not in seen_iv]
+        if rem_syms and not _FULL_OI_SWEEP_RUNNING:
+            asyncio.create_task(_run_remaining_oi_sweep(rem_syms, trade_date, snap_ts, hhmm))
+    except Exception:
+        pass
 
     spurts_saved = await asyncio.to_thread(save_nse_oi_spurts_snapshot_sync, trade_date, snap_ts, hhmm)
     return {
@@ -337,6 +282,221 @@ async def record_15m_market_snapshot() -> Dict[str, Any]:
         "spurts_saved": spurts_saved,
         "nifty_regime": nifty["nifty_regime"],
     }
+
+
+_FULL_OI_SWEEP_RUNNING = False
+_NSE_OC_SESSION = None
+
+
+def _classify_remarkable_oi_bias(
+    tot_ce_oi: int,
+    tot_pe_oi: int,
+    tot_ce_chg: int,
+    tot_pe_chg: int,
+    ce_unw: int = 0,
+    pe_unw: int = 0,
+) -> str:
+    """Require >= 1.25x dominance and >= 5% of total OI net shift (or unwinding + 3% shift)."""
+    tot_oi = max(1, tot_ce_oi + tot_pe_oi)
+    net_chg = tot_pe_chg - tot_ce_chg
+    if (tot_pe_chg >= 1.25 * max(1, tot_ce_chg) and net_chg >= 0.05 * tot_oi) or (
+        ce_unw > pe_unw and tot_pe_chg > 0 and net_chg >= 0.03 * tot_oi
+    ):
+        return "BULLISH_OI"
+    if (tot_ce_chg >= 1.25 * max(1, tot_pe_chg) and -net_chg >= 0.05 * tot_oi) or (
+        pe_unw > ce_unw and tot_ce_chg > 0 and -net_chg >= 0.03 * tot_oi
+    ):
+        return "BEARISH_OI"
+    return "NEUTRAL"
+
+
+def _fetch_nse_option_chain_oi_sync(sym: str) -> Dict[str, Any] | None:
+    """3rd-tier NSE option-chain-equities fallback when Dhan & AngelOne both fail/block."""
+    global _NSE_OC_SESSION
+    try:
+        import requests
+        import urllib.parse
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+            "Referer": "https://www.nseindia.com/option-chain",
+        }
+        if _NSE_OC_SESSION is None:
+            _NSE_OC_SESSION = requests.Session()
+            _NSE_OC_SESSION.get("https://www.nseindia.com", headers=headers, timeout=6)
+        url = f"https://www.nseindia.com/api/option-chain-equities?symbol={urllib.parse.quote(sym)}"
+        resp = _NSE_OC_SESSION.get(url, headers=headers, timeout=8)
+        if resp.status_code in (401, 403):
+            _NSE_OC_SESSION.get("https://www.nseindia.com", headers=headers, timeout=6)
+            resp = _NSE_OC_SESSION.get(url, headers=headers, timeout=8)
+        if not resp.ok:
+            return None
+        payload = resp.json()
+        recs = (payload.get("filtered") or {}).get("data") or (payload.get("records") or {}).get("data") or []
+        if not recs:
+            return None
+        spot = float((payload.get("records") or {}).get("underlyingValue") or 0.0)
+        tot_ce_oi = tot_pe_oi = tot_ce_chg = tot_pe_chg = ce_unw = pe_unw = 0
+        atm_k = 0.0
+        best_dist = 1e18
+        ce_iv = pe_iv = 0.0
+        for row in recs:
+            k = float(row.get("strikePrice") or 0.0)
+            ce = row.get("CE") or {}
+            pe = row.get("PE") or {}
+            tot_ce_oi += int(float(ce.get("openInterest") or 0))
+            tot_pe_oi += int(float(pe.get("openInterest") or 0))
+            c_chg = int(float(ce.get("changeinOpenInterest") or 0))
+            p_chg = int(float(pe.get("changeinOpenInterest") or 0))
+            tot_ce_chg += c_chg
+            tot_pe_chg += p_chg
+            if c_chg < 0:
+                ce_unw += 1
+            if p_chg < 0:
+                pe_unw += 1
+            if spot > 0 and k > 0 and abs(k - spot) < best_dist:
+                best_dist = abs(k - spot)
+                atm_k = k
+                ce_iv = round(float(ce.get("impliedVolatility") or 0.0), 2)
+                pe_iv = round(float(pe.get("impliedVolatility") or 0.0), 2)
+        return {
+            "source": "NSE_LIVE",
+            "underlying_ltp": spot,
+            "atm_strike": atm_k,
+            "atm_ce_iv": ce_iv,
+            "atm_pe_iv": pe_iv,
+            "pcr": round(tot_pe_oi / max(1, tot_ce_oi), 2),
+            "tot_ce_oi": tot_ce_oi,
+            "tot_pe_oi": tot_pe_oi,
+            "tot_ce_chg": tot_ce_chg,
+            "tot_pe_chg": tot_pe_chg,
+            "ce_unw": ce_unw,
+            "pe_unw": pe_unw,
+        }
+    except Exception:
+        return None
+
+
+async def _fetch_single_stock_iv_oi(sym: str, trade_date: str, snap_ts: int, hhmm: str) -> tuple[tuple | None, tuple | None]:
+    iv_row = None
+    oi_row = None
+    try:
+        oc = await dhan_client.get_option_chain(sym)
+        src = str((oc or {}).get("source") or "")
+        if oc and src in ("DHAN_LIVE", "ANGEL_LIVE"):
+            ce_iv = round(float(oc.get("atm_ce_iv") or 0.0), 2)
+            pe_iv = round(float(oc.get("atm_pe_iv") or 0.0), 2)
+            if ce_iv > 0 or pe_iv > 0:
+                avg_iv = round((ce_iv + pe_iv) / (2.0 if (ce_iv > 0 and pe_iv > 0) else 1.0), 2)
+                iv_skew = round(pe_iv - ce_iv, 2) if (ce_iv > 0 and pe_iv > 0) else 0.0
+                iv_row = (
+                    trade_date, snap_ts, hhmm, sym,
+                    float(oc.get("underlying_ltp") or 0.0),
+                    float(oc.get("atm_strike") or 0.0),
+                    ce_iv, pe_iv, avg_iv, iv_skew,
+                    float(oc.get("pcr") or 1.0), src,
+                )
+            strikes = oc.get("strikes") or []
+            tot_ce_oi = sum(int(st.get("ce_oi") or 0) for st in strikes)
+            tot_pe_oi = sum(int(st.get("pe_oi") or 0) for st in strikes)
+            tot_ce_chg = sum(int(st.get("ce_chg_oi") or 0) for st in strikes)
+            tot_pe_chg = sum(int(st.get("pe_chg_oi") or 0) for st in strikes)
+            ce_unw = len(oc.get("call_unwinding_strikes") or [])
+            pe_unw = len(oc.get("put_unwinding_strikes") or [])
+            oi_bias = _classify_remarkable_oi_bias(tot_ce_oi, tot_pe_oi, tot_ce_chg, tot_pe_chg, ce_unw, pe_unw)
+            oi_row = (
+                trade_date, snap_ts, hhmm, sym,
+                float(oc.get("underlying_ltp") or 0.0),
+                float(oc.get("atm_strike") or 0.0),
+                tot_ce_oi, tot_pe_oi, tot_ce_chg, tot_pe_chg,
+                ce_unw, pe_unw, float(oc.get("pcr") or 1.0), oi_bias, src,
+            )
+            return iv_row, oi_row
+    except Exception:
+        pass
+
+    # 3rd-tier NSE fallback if Dhan & AngelOne both failed/blocked
+    nse_oc = await asyncio.to_thread(_fetch_nse_option_chain_oi_sync, sym)
+    if nse_oc:
+        ce_iv, pe_iv = nse_oc["atm_ce_iv"], nse_oc["atm_pe_iv"]
+        if ce_iv > 0 or pe_iv > 0:
+            avg_iv = round((ce_iv + pe_iv) / (2.0 if (ce_iv > 0 and pe_iv > 0) else 1.0), 2)
+            iv_skew = round(pe_iv - ce_iv, 2) if (ce_iv > 0 and pe_iv > 0) else 0.0
+            iv_row = (
+                trade_date, snap_ts, hhmm, sym,
+                nse_oc["underlying_ltp"], nse_oc["atm_strike"],
+                ce_iv, pe_iv, avg_iv, iv_skew, nse_oc["pcr"], "NSE_LIVE",
+            )
+        oi_bias = _classify_remarkable_oi_bias(
+            nse_oc["tot_ce_oi"], nse_oc["tot_pe_oi"], nse_oc["tot_ce_chg"], nse_oc["tot_pe_chg"],
+            nse_oc["ce_unw"], nse_oc["pe_unw"],
+        )
+        oi_row = (
+            trade_date, snap_ts, hhmm, sym,
+            nse_oc["underlying_ltp"], nse_oc["atm_strike"],
+            nse_oc["tot_ce_oi"], nse_oc["tot_pe_oi"], nse_oc["tot_ce_chg"], nse_oc["tot_pe_chg"],
+            nse_oc["ce_unw"], nse_oc["pe_unw"], nse_oc["pcr"], oi_bias, "NSE_LIVE",
+        )
+    return iv_row, oi_row
+
+
+def _persist_iv_oi_rows(iv_rows: List[tuple], oi_rows: List[tuple]) -> tuple[int, int]:
+    iv_saved = oi_saved = 0
+    if iv_rows:
+        try:
+            with db.connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO stock_iv_snapshots
+                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, ce_iv, pe_iv, avg_iv, iv_skew, pcr, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    iv_rows,
+                )
+                conn.commit()
+            iv_saved = len(iv_rows)
+        except Exception:
+            pass
+    if oi_rows:
+        try:
+            with db.connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO option_oi_snapshots
+                    (trade_date, ts, hhmm, symbol, spot_price, atm_strike, total_ce_oi, total_pe_oi,
+                     ce_chg_oi, pe_chg_oi, call_unwinding_cnt, put_unwinding_cnt, pcr, oi_bias, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    oi_rows,
+                )
+                conn.commit()
+            oi_saved = len(oi_rows)
+        except Exception:
+            pass
+    return iv_saved, oi_saved
+
+
+async def _run_remaining_oi_sweep(rem_syms: List[str], trade_date: str, snap_ts: int, hhmm: str) -> None:
+    global _FULL_OI_SWEEP_RUNNING
+    _FULL_OI_SWEEP_RUNNING = True
+    try:
+        iv_batch: List[tuple] = []
+        oi_batch: List[tuple] = []
+        for sym in rem_syms:
+            iv_r, oi_r = await _fetch_single_stock_iv_oi(sym, trade_date, snap_ts, hhmm)
+            if iv_r:
+                iv_batch.append(iv_r)
+            if oi_r:
+                oi_batch.append(oi_r)
+            if len(oi_batch) >= 20:
+                _persist_iv_oi_rows(iv_batch, oi_batch)
+                iv_batch.clear()
+                oi_batch.clear()
+            await asyncio.sleep(0.45)
+        if iv_batch or oi_batch:
+            _persist_iv_oi_rows(iv_batch, oi_batch)
+    finally:
+        _FULL_OI_SWEEP_RUNNING = False
 
 
 _OI_SPURT_CACHE: tuple[float, Dict[str, Dict[str, float]]] | None = None
