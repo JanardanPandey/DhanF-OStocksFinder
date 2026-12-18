@@ -2768,6 +2768,9 @@
       const oiTxt = r.fut_buildup && r.fut_buildup !== 'N/A' ? escapeHtml(r.fut_buildup) : '<span class="muted">—</span>';
       const spurtPct = Number(r.oi_spurt_pct || 0);
       const spurtTxt = spurtPct >= 3 ? `<br><span class="badge tag-long" style="font-size:0.64rem;">⚡ OI +${spurtPct}%</span>` : (spurtPct > 0 ? `<br><span class="muted" style="font-size:0.68rem;">OI +${spurtPct}%</span>` : '');
+      const optBiasTxt = r.opt_oi_bias === 'BULLISH_OI'
+        ? '<br><span class="badge tag-long" style="font-size:0.62rem;">🟢 OI Bull</span>'
+        : (r.opt_oi_bias === 'BEARISH_OI' ? '<br><span class="badge tag-short" style="font-size:0.62rem;">🔴 OI Bear</span>' : '');
       const outCls = r.outcome === 'TARGET_HIT' ? 'pos' : (r.outcome === 'STOPPED_OUT' ? 'neg' : '');
 
       return `
@@ -2778,7 +2781,7 @@
           <td>${coilBadge}</td>
           <td class="mono"><strong>${r.rvol_day}x</strong><br><span class="muted">₹${r.turnover_cr} Cr</span></td>
           <td class="mono ${clvColor}">${r.d1_clv}</td>
-          <td style="font-size:0.75rem;">${oiTxt}${spurtTxt}</td>
+          <td style="font-size:0.75rem;">${oiTxt}${spurtTxt}${optBiasTxt}</td>
           <td class="mono"><strong>${r.sm_score}</strong>/100</td>
           <td class="mono" style="font-size:0.78rem;">E: ₹${Number(r.entry_price || 0).toFixed(2)}<br><span class="muted">SL: ${Number(r.stop_loss || 0).toFixed(2)} · T1: ${Number(r.target_1 || 0).toFixed(2)}</span></td>
           <td class="${outCls}"><strong>${escapeHtml(r.outcome_label)}</strong></td>

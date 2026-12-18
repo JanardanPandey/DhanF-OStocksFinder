@@ -2164,9 +2164,13 @@ def _scan_ai_sniper_setups_impl(
             taken[p_key] = item_copy
 
     # All setups (including WATCH_ONLY / LOW_CONVICTION_SUPPRESS) are persisted in ai_triggered_setups DB;
-    # return ONLY confirmed setups to the UI.
+    # return ONLY confirmed, non-OI-conflicting setups to the UI.
+    from app.market_recorder import filter_oi_conflicts
     res = sorted(
-        [x for x in taken.values() if x.get("ai_verdict") not in ("WATCH_ONLY", "LOW_CONVICTION_SUPPRESS")],
+        filter_oi_conflicts(
+            [x for x in taken.values() if x.get("ai_verdict") not in ("WATCH_ONLY", "LOW_CONVICTION_SUPPRESS")],
+            trade_date_str,
+        ),
         key=lambda x: (-int(x.get("is_best_of_day", False)), -x["ai_score"], -x["epoch_ts"]),
     )
     _AI_SNIPER_CACHE[trade_date_str] = (time.time(), res)

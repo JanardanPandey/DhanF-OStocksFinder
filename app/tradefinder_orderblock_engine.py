@@ -571,6 +571,11 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
         key=lambda x: (-int(x.get("epoch_ts", 0)), -float(x.get("r_factor", 0))),
     )
 
+    from app.market_recorder import filter_oi_conflicts
+    all_tf = filter_oi_conflicts(all_tf, active_date)
+    breakout_beacon = filter_oi_conflicts(breakout_beacon, active_date)
+    intraday_boost = filter_oi_conflicts(intraday_boost, active_date)
+
     res = {
         "trade_date": active_date,
         "today_date": today_str,
@@ -866,6 +871,11 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
         x["side_rank"] = i
     for i, x in enumerate(bearish_ob_all, 1):
         x["side_rank"] = i
+
+    from app.market_recorder import filter_oi_conflicts
+    all_tf = filter_oi_conflicts(all_tf, active_date)
+    breakout_beacon = filter_oi_conflicts(breakout_beacon, active_date)
+    intraday_boost = filter_oi_conflicts(intraday_boost, active_date)
 
     res = {
         "trade_date": active_date,

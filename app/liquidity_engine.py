@@ -1211,5 +1211,8 @@ def scan_point_in_time_liquidity_setups(
         if not s.get("sector"):
             s["sector"] = _SECTOR_MAP.get(s.get("symbol", ""), "OTHERS")
 
+    from app.market_recorder import filter_oi_conflicts
+    setups = filter_oi_conflicts(setups, trade_date.isoformat())
+
     setups.sort(key=_trigger_sort_key, reverse=True)
     return setups

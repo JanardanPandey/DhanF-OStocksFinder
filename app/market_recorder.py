@@ -379,6 +379,25 @@ def fetch_live_nse_oi_spurts_sync() -> Dict[str, Dict[str, float]]:
     return out
 
 
+def filter_oi_conflicts(items: List[Dict[str, Any]], trade_date: str, dir_key: str = "direction") -> List[Dict[str, Any]]:
+    """Attach opt_oi_bias from option_oi_snapshots and remove OI-conflicting setups (LONG+BEARISH_OI / SHORT+BULLISH_OI)."""
+    if not items:
+        return items
+    oi_map = get_latest_option_oi_map_sync(trade_date)
+    if not oi_map:
+        return items
+    kept: List[Dict[str, Any]] = []
+    for it in items:
+        sym = str(it.get("symbol") or "").upper()
+        d = str(it.get(dir_key) or "").upper()
+        bias = str((oi_map.get(sym) or {}).get("oi_bias") or "")
+        it["opt_oi_bias"] = bias
+        if (d == "LONG" and bias == "BEARISH_OI") or (d == "SHORT" and bias == "BULLISH_OI"):
+            continue
+        kept.append(it)
+    return kept
+
+
 def save_nse_oi_spurts_snapshot_sync(trade_date: str, snap_ts: int, hhmm: str) -> int:
     data = fetch_live_nse_oi_spurts_sync()
     if not data:
@@ -448,6 +467,25 @@ def get_latest_option_oi_map_sync(target_date: str) -> Dict[str, Dict[str, Any]]
     except Exception:
         pass
     return out
+
+
+def filter_oi_conflicts(items: List[Dict[str, Any]], trade_date: str, dir_key: str = "direction") -> List[Dict[str, Any]]:
+    """Attach opt_oi_bias from option_oi_snapshots and remove OI-conflicting setups (LONG+BEARISH_OI / SHORT+BULLISH_OI)."""
+    if not items:
+        return items
+    oi_map = get_latest_option_oi_map_sync(trade_date)
+    if not oi_map:
+        return items
+    kept: List[Dict[str, Any]] = []
+    for it in items:
+        sym = str(it.get("symbol") or "").upper()
+        d = str(it.get(dir_key) or "").upper()
+        bias = str((oi_map.get(sym) or {}).get("oi_bias") or "")
+        it["opt_oi_bias"] = bias
+        if (d == "LONG" and bias == "BEARISH_OI") or (d == "SHORT" and bias == "BULLISH_OI"):
+            continue
+        kept.append(it)
+    return kept
 
 
 def analyze_daily_oi_vs_setups_sync(target_date: str | None = None) -> Dict[str, Any]:

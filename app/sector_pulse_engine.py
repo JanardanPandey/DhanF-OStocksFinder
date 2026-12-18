@@ -1247,6 +1247,8 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
                 except Exception:
                     pass
 
+    from app.market_recorder import filter_oi_conflicts
+    signals = filter_oi_conflicts(signals, target_date)
     signals.sort(key=lambda x: (-int(x["is_coil_aligned"]), -x["sm_score"], -x["rvol_day"]))
 
     acc_n = sum(1 for s in signals if s["mode"] == "ACCUMULATION")
