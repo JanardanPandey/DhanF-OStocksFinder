@@ -311,7 +311,7 @@ def _classify_remarkable_oi_bias(
 
 
 def _fetch_nse_option_chain_oi_sync(sym: str) -> Dict[str, Any] | None:
-    """3rd-tier NSE option-chain-equities fallback when Dhan & AngelOne both fail/block."""
+    """3rd-tier NSE option-chain-v3 fallback (via contract-info expiry) when Dhan & AngelOne fail/block."""
     global _NSE_OC_SESSION
     try:
         import requests
@@ -324,11 +324,21 @@ def _fetch_nse_option_chain_oi_sync(sym: str) -> Dict[str, Any] | None:
         if _NSE_OC_SESSION is None:
             _NSE_OC_SESSION = requests.Session()
             _NSE_OC_SESSION.get("https://www.nseindia.com", headers=headers, timeout=6)
-        url = f"https://www.nseindia.com/api/option-chain-equities?symbol={urllib.parse.quote(sym)}"
-        resp = _NSE_OC_SESSION.get(url, headers=headers, timeout=8)
-        if resp.status_code in (401, 403):
+        q_sym = urllib.parse.quote(sym)
+        ci_url = f"https://www.nseindia.com/api/option-chain-contract-info?symbol={q_sym}"
+        ci_resp = _NSE_OC_SESSION.get(ci_url, headers=headers, timeout=8)
+        if ci_resp.status_code in (401, 403):
             _NSE_OC_SESSION.get("https://www.nseindia.com", headers=headers, timeout=6)
-            resp = _NSE_OC_SESSION.get(url, headers=headers, timeout=8)
+            ci_resp = _NSE_OC_SESSION.get(ci_url, headers=headers, timeout=8)
+        expiry = ""
+        if ci_resp.ok:
+            exps = (ci_resp.json() or {}).get("expiryDates") or []
+            if exps:
+                expiry = str(exps[0])
+        if not expiry:
+            return None
+        url = f"https://www.nseindia.com/api/option-chain-v3?type=Equity&symbol={q_sym}&expiry={urllib.parse.quote(expiry)}"
+        resp = _NSE_OC_SESSION.get(url, headers=headers, timeout=8)
         if not resp.ok:
             return None
         payload = resp.json()
