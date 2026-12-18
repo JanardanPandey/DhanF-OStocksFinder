@@ -2163,6 +2163,11 @@ def _scan_ai_sniper_setups_impl(
                 item_copy["opt_liquidity_badge"] = p_liq_bdg
             taken[p_key] = item_copy
 
-    res = sorted(taken.values(), key=lambda x: (-int(x.get("is_best_of_day", False)), -x["ai_score"], -x["epoch_ts"]))
+    # All setups (including WATCH_ONLY / LOW_CONVICTION_SUPPRESS) are persisted in ai_triggered_setups DB;
+    # return ONLY confirmed setups to the UI.
+    res = sorted(
+        [x for x in taken.values() if x.get("ai_verdict") not in ("WATCH_ONLY", "LOW_CONVICTION_SUPPRESS")],
+        key=lambda x: (-int(x.get("is_best_of_day", False)), -x["ai_score"], -x["epoch_ts"]),
+    )
     _AI_SNIPER_CACHE[trade_date_str] = (time.time(), res)
     return res

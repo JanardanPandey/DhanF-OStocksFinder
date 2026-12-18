@@ -1525,6 +1525,9 @@
         dateSelEl.value = targetToSelect;
       }
 
+      // Exclude WATCH_ONLY / LOW_CONVICTION_SUPPRESS from UI (kept in DB only)
+      allSetups = allSetups.filter((s) => s.ai_verdict !== 'WATCH_ONLY' && s.ai_verdict !== 'LOW_CONVICTION_SUPPRESS');
+
       // Compute AI KPI summary metrics across all setups
       const aPlusSetups = allSetups.filter((s) => (s.ai_score || 0) >= 75);
       const aSetups = allSetups.filter((s) => (s.ai_score || 0) >= 60 && (s.ai_score || 0) < 75);
