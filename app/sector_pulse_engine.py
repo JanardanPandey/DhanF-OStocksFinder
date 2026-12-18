@@ -922,6 +922,10 @@ def _compute_coil_radar_sync(target_date: str | None = None) -> dict[str, Any]:
                     from app.stock_character_engine import score_bar_character_ai
                     p10_v_coil = float(prior.tail(10)["volume"].mean()) or 1.0
                     char_prob, char_type = score_bar_character_ai(sym, g, i, pdh, pdl, pdc, p10_v_coil, prev_coil_days)
+                    opt_bias = opt_oi_map.get(sym, {}).get("oi_bias", "")
+                    oi_conflict = (bo_dir == "LONG" and opt_bias == "BEARISH_OI") or (bo_dir == "SHORT" and opt_bias == "BULLISH_OI")
+                    if oi_conflict:
+                        break
 
                     today_breakouts.append({
                         "symbol": sym,
@@ -1454,10 +1458,14 @@ def _compute_htf_pullback_monitor_sync(target_date: str | None = None) -> dict[s
                 p10_v_htf = float(prior.tail(10)["volume"].mean()) or 1.0
                 char_prob, char_type = score_bar_character_ai(sym, g, i, pdh, pdl, pdc, p10_v_htf, 0)
 
+                opt_bias = opt_oi_map.get(sym, {}).get("oi_bias", "")
+                oi_conflict = (d_dir == "LONG" and opt_bias == "BEARISH_OI") or (d_dir == "SHORT" and opt_bias == "BULLISH_OI")
+                stage_val = "BLOCKED_OI_CONFLICT" if oi_conflict else ("BLOCKED_LOW_RVOL" if rvol < 1.0 else "PULLBACK_CONFIRMED")
+
                 confirmed = {
                     "symbol": sym,
                     "sector": sec,
-                    "stage": "PULLBACK_CONFIRMED",
+                    "stage": stage_val,
                     "mode": mode,
                     "direction": d_dir,
                     "signal": "BUY CE" if d_dir == "LONG" else "BUY PE",
