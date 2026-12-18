@@ -110,6 +110,21 @@ class AngelOneClient:
         self._master_loaded = True
         return {"eq": len(eq_map), "fut": len(fut_map), "opt": len(opt_map)}
 
+    def _call_with_rate_retry(self, fn, *args, **kwargs):
+        last_exc = None
+        for attempt in range(3):
+            try:
+                if attempt > 0:
+                    time.sleep(1.2 * attempt)
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc).lower()
+                if "access rate" in msg or "exceeding" in msg or "rate" in msg or "json" in msg:
+                    continue
+                raise
+        raise last_exc
+
     def get_eq_token(self, symbol: str) -> str | None:
         self.load_scrip_master()
         item = self._eq_map.get(symbol.upper())
@@ -143,7 +158,7 @@ class AngelOneClient:
             "fromdate": start_ist.strftime("%Y-%m-%d %H:%M"),
             "todate": end_ist.strftime("%Y-%m-%d %H:%M"),
         }
-        resp = self._smart.getCandleData(params)
+        resp = self._call_with_rate_retry(self._smart.getCandleData, params)
         if not resp or not resp.get("status"):
             raise RuntimeError(f"getCandleData error for {symbol}: {resp}")
 
@@ -175,7 +190,7 @@ class AngelOneClient:
         out: dict[str, dict[str, Any]] = {}
         for i in range(0, len(tokens), 50):
             chunk = tokens[i : i + 50]
-            resp = self._smart.getMarketData(mode, {"NSE": chunk})
+            resp = self._call_with_rate_retry(self._smart.getMarketData, mode, {"NSE": chunk})
             if resp and resp.get("status"):
                 fetched = (resp.get("data") or {}).get("fetched") or []
                 for row in fetched:
@@ -245,7 +260,7 @@ class AngelOneClient:
         if not nfo_tokens:
             return {"ok": False, "error": f"ATM tokens missing for {sym_u} @ {atm_strike}"}
 
-        resp = self._smart.getMarketData("FULL", {"NFO": nfo_tokens})
+        resp = self._call_with_rate_retry(self._smart.getMarketData, "FULL", {"NFO": nfo_tokens})
         if not resp or not resp.get("status"):
             return {"ok": False, "error": f"getMarketData NFO failed: {resp}"}
 
