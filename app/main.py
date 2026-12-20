@@ -191,14 +191,19 @@ async def _market_snapshot_recorder_loop() -> None:
         await asyncio.sleep(60)
 
 
+async def _startup_warm_task() -> None:
+    try:
+        await scanner.build_watchlist(top_n=40)
+        await scanner.refresh_live_momentum()
+    except Exception as exc:
+        log_app_error("startup_warm", "Background watchlist/momentum warmup", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await dhan_client.sync_fno_universe(force=False)
-    # Refresh watchlist & breadth synchronously (<1s on cache/batch quote), then run full rank scan in background
-    # so uvicorn binds port 8000 immediately even when fetching live Dhan candles.
-    await scanner.build_watchlist(top_n=40)
-    await scanner.refresh_live_momentum()
     await dhan_feed.start()
+    warm_task = asyncio.create_task(_startup_warm_task())
     sync_5m_task = asyncio.create_task(_live_5m_candle_sync_loop())
     mtm_task = asyncio.create_task(_mtm_loop())
     prewarm_task = asyncio.create_task(_radar_prewarm_loop())
@@ -207,6 +212,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        warm_task.cancel()
         sync_5m_task.cancel()
         mtm_task.cancel()
         prewarm_task.cancel()
