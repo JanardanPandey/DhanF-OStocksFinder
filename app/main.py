@@ -193,6 +193,7 @@ async def _market_snapshot_recorder_loop() -> None:
 
 async def _startup_warm_task() -> None:
     try:
+        await asyncio.sleep(5)
         await scanner.build_watchlist(top_n=40)
         await scanner.refresh_live_momentum()
     except Exception as exc:
