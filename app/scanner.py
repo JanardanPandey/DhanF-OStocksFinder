@@ -113,7 +113,7 @@ class MarketScanner:
                 if is_valid_fno_symbol(r["symbol"])
             ]
         all_syms = sorted(set(universe_syms) | set(cached_syms))
-        return build_daily_watchlist(all_syms, top_n=top_n)
+        return await asyncio.to_thread(build_daily_watchlist, all_syms, top_n)
 
     async def scan_universe(self, symbols: list[str] | None = None) -> dict[str, Any]:
         if self._scanning:

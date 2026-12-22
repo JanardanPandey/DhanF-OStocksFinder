@@ -144,10 +144,11 @@ class AngelOneClient:
 
         lock = self._candle_lock if is_candle else self._market_lock
         last_attr = "_last_candle_call" if is_candle else "_last_market_call"
-        min_interval = 1.10 if is_candle else 0.20
+        min_interval = 1.50 if is_candle else 0.20
 
         last_exc = None
-        for attempt in range(2):
+        max_attempts = 1 if is_candle else 2
+        for attempt in range(max_attempts):
             self._pace_call(lock, last_attr, min_interval)
             try:
                 resp = fn(*args, **kwargs)
@@ -161,10 +162,11 @@ class AngelOneClient:
                 last_exc = exc
                 msg = str(exc).lower()
                 if "access rate" in msg or "exceeding" in msg or "rate" in msg or "json" in msg:
-                    if attempt == 0:
+                    if attempt + 1 < max_attempts:
                         time.sleep(1.2)
                         continue
-                    setattr(self, cooldown_attr, time.monotonic() + 15.0)
+                    cooldown_sec = 60.0 if is_candle else 15.0
+                    setattr(self, cooldown_attr, time.monotonic() + cooldown_sec)
                 raise
         raise last_exc
 
