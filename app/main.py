@@ -120,8 +120,10 @@ async def _live_5m_candle_sync_loop() -> None:
                     if auth.get("connected"):
                         await asyncio.gather(*(_sync_one_dhan(s) for s in syms), return_exceptions=True)
                     else:
-                        # AngelOne fallback mode: prioritize top movers + rotating slice sequentially
-                        # so we stay well below SmartAPI's 3 req/s historical limit without starving charts.
+                        # AngelOne fallback mode: sync 25 symbols/cycle (top 10 movers + 15 rotating)
+                        # paced at 1.10s (~54 req/min) to stay under SmartAPI per-second & per-minute limits.
+                        from Angleone.client import angel_client
+                        import time as _time
                         quotes_map, _ = await dhan_client.get_batch_quotes(syms)
                         movers: list[tuple[float, str]] = []
                         for s in syms:
@@ -131,15 +133,17 @@ async def _live_5m_candle_sync_loop() -> None:
                             mv = abs(ltp - op) / op if op > 0 else 0.0
                             movers.append((mv, s))
                         movers.sort(reverse=True)
-                        top_movers = [s for _, s in movers[:35]]
-                        rest = [s for _, s in movers[35:]]
+                        top_movers = [s for _, s in movers[:10]]
+                        rest = [s for _, s in movers[10:]]
                         rot_slice: list[str] = []
                         if rest:
-                            rot_slice = [rest[(rr_offset + i) % len(rest)] for i in range(min(20, len(rest)))]
-                            rr_offset = (rr_offset + 20) % len(rest)
+                            rot_slice = [rest[(rr_offset + i) % len(rest)] for i in range(min(15, len(rest)))]
+                            rr_offset = (rr_offset + 15) % len(rest)
                         target_syms = list(dict.fromkeys(top_movers + rot_slice))
                         for s in target_syms:
                             if not is_market_hours(start_hhmm=915, end_hhmm=1535):
+                                break
+                            if _time.monotonic() < getattr(angel_client, "_candle_cooldown_until", 0.0):
                                 break
                             try:
                                 await asyncio.wait_for(

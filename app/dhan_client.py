@@ -351,15 +351,16 @@ class DhanClient:
             try:
                 from Angleone.client import angel_client
 
-                days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
-                ao_df = await asyncio.wait_for(
-                    asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
-                    timeout=15.0,
-                )
-                if ao_df is not None and not ao_df.empty:
-                    ao_df["oi"] = 0.0
-                    db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
-                    return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
+                if time.monotonic() >= getattr(angel_client, "_candle_cooldown_until", 0.0):
+                    days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
+                    ao_df = await asyncio.wait_for(
+                        asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
+                        timeout=15.0,
+                    )
+                    if ao_df is not None and not ao_df.empty:
+                        ao_df["oi"] = 0.0
+                        db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
+                        return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
             except Exception as exc:
                 from app.error_logger import log_app_error
                 log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)

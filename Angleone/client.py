@@ -144,7 +144,7 @@ class AngelOneClient:
 
         lock = self._candle_lock if is_candle else self._market_lock
         last_attr = "_last_candle_call" if is_candle else "_last_market_call"
-        min_interval = 0.50 if is_candle else 0.15
+        min_interval = 1.10 if is_candle else 0.20
 
         last_exc = None
         for attempt in range(2):
