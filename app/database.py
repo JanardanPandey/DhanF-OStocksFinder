@@ -371,6 +371,20 @@ class Database:
                     source TEXT NOT NULL DEFAULT 'DHAN_LIVE',
                     PRIMARY KEY (ts, symbol)
                 );
+
+                CREATE TABLE IF NOT EXISTS radar_snapshot_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    trade_date TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    source_max_ts INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS app_job_state (
+                    job_key TEXT PRIMARY KEY,
+                    job_value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             try:
@@ -908,6 +922,68 @@ class Database:
                     json.dumps(snap.get("payload", {})),
                     now,
                 ),
+            )
+
+    def get_max_candle_ts(self, timeframe: str = "5m") -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(ts) AS mx FROM candles WHERE timeframe = ?",
+                (timeframe,),
+            ).fetchone()
+        return int(row["mx"] or 0) if row else 0
+
+    def get_radar_cache(self, cache_key: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT cache_key, trade_date, payload_json, source_max_ts, updated_at FROM radar_snapshot_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            payload = json.loads(row["payload_json"])
+        except Exception:
+            return None
+        return {
+            "cache_key": row["cache_key"],
+            "trade_date": row["trade_date"],
+            "payload": payload,
+            "source_max_ts": int(row["source_max_ts"] or 0),
+            "updated_at": row["updated_at"],
+        }
+
+    def set_radar_cache(
+        self,
+        cache_key: str,
+        trade_date: str,
+        payload: Any,
+        source_max_ts: int = 0,
+    ) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO radar_snapshot_cache (
+                    cache_key, trade_date, payload_json, source_max_ts, updated_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (cache_key, trade_date, json.dumps(payload, default=str), int(source_max_ts or 0), now),
+            )
+
+    def get_job_state(self, job_key: str, default: str = "") -> str:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT job_value FROM app_job_state WHERE job_key = ?",
+                (job_key,),
+            ).fetchone()
+        return str(row["job_value"]) if row else default
+
+    def set_job_state(self, job_key: str, job_value: str) -> None:
+        now = utc_now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_job_state (job_key, job_value, updated_at) VALUES (?, ?, ?)",
+                (job_key, str(job_value), now),
             )
 
 
