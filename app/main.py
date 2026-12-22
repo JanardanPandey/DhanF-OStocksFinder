@@ -120,8 +120,8 @@ async def _live_5m_candle_sync_loop() -> None:
                     if auth.get("connected"):
                         await asyncio.gather(*(_sync_one_dhan(s) for s in syms), return_exceptions=True)
                     else:
-                        # AngelOne fallback mode: sync 25 symbols/cycle (top 10 movers + 15 rotating)
-                        # paced at 1.10s (~54 req/min) to stay under SmartAPI per-second & per-minute limits.
+                        # AngelOne fallback mode: sync 10 symbols/cycle (top 5 movers + 5 rotating)
+                        # spaced by 4.5s (~10 req/min) to stay cleanly under SmartAPI's per-minute quota.
                         from Angleone.client import angel_client
                         import time as _time
                         quotes_map, _ = await dhan_client.get_batch_quotes(syms)
@@ -133,12 +133,12 @@ async def _live_5m_candle_sync_loop() -> None:
                             mv = abs(ltp - op) / op if op > 0 else 0.0
                             movers.append((mv, s))
                         movers.sort(reverse=True)
-                        top_movers = [s for _, s in movers[:10]]
-                        rest = [s for _, s in movers[10:]]
+                        top_movers = [s for _, s in movers[:5]]
+                        rest = [s for _, s in movers[5:]]
                         rot_slice: list[str] = []
                         if rest:
-                            rot_slice = [rest[(rr_offset + i) % len(rest)] for i in range(min(15, len(rest)))]
-                            rr_offset = (rr_offset + 15) % len(rest)
+                            rot_slice = [rest[(rr_offset + i) % len(rest)] for i in range(min(5, len(rest)))]
+                            rr_offset = (rr_offset + 5) % len(rest)
                         target_syms = list(dict.fromkeys(top_movers + rot_slice))
                         for s in target_syms:
                             if not is_market_hours(start_hhmm=915, end_hhmm=1535):
@@ -154,6 +154,7 @@ async def _live_5m_candle_sync_loop() -> None:
                                 log_app_error("live_5m_sync", f"Fetch 5m candles for {s}", exc)
                                 if "cooldown" in str(exc).lower() or "rate" in str(exc).lower():
                                     break
+                            await asyncio.sleep(4.0)
         except Exception as exc:
             log_app_error("live_5m_sync", "Live 5m candle sync loop", exc)
         await asyncio.sleep(30)

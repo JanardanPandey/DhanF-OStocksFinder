@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import math
+import time
 from collections import defaultdict
 from typing import Any
 
@@ -15,16 +16,19 @@ from app.tradefinder_orderblock_engine import _SECTOR_MAP
 
 
 def _get_trading_dates_desc(limit: int = 30) -> list[str]:
+    cutoff_ts = int(time.time() - 90 * 86400)
     with db.connect() as conn:
         rows = conn.execute(
             """
-            SELECT DISTINCT date(ts, 'unixepoch', '+330 minutes') AS d
+            SELECT date(ts, 'unixepoch', '+330 minutes') AS d, COUNT(DISTINCT symbol) AS syms
             FROM candles
-            WHERE symbol = 'RELIANCE' AND timeframe = '5m'
+            WHERE timeframe = '5m' AND ts >= ?
+            GROUP BY d
+            HAVING syms >= 20
             ORDER BY d DESC
             LIMIT ?
             """,
-            (limit,),
+            (cutoff_ts, limit),
         ).fetchall()
     return [r["d"] for r in rows if r["d"]]
 
