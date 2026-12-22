@@ -1495,7 +1495,7 @@
         data = await api(url);
         state.aiCache[cacheKey] = { ts: Date.now(), data };
       }
-      const allSetups = data.setups || [];
+      let allSetups = data.setups || [];
       const avail = data.available_dates || [];
       const todayStr = data.today_date || '';
       const activeDate = data.trade_date || avail[0] || todayStr;
