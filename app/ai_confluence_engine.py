@@ -1517,6 +1517,7 @@ def scan_ai_sniper_setups(
     trade_date_str: str | None = None,
     min_score: int = 70,
     min_ltp: float = 100.0,
+    force_recompute: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Scan 5m candles for the given date using the 69-feature AI Confluence Model:
@@ -1534,18 +1535,32 @@ def scan_ai_sniper_setups(
         trade_date_str = now_ist.date().isoformat()
     is_live_today = (trade_date_str == now_ist.date().isoformat())
     d_obj = datetime.date.fromisoformat(trade_date_str)
+    use_db_cache = (min_score == 70 and min_ltp == 100.0)
 
-    cached = _AI_SNIPER_CACHE.get(trade_date_str)
-    _ttl = 10.0 if (cached and len(cached[1]) == 0 and is_live_today) else 75.0
-    if cached and (time.time() - cached[0]) < _ttl:
-        return cached[1]
-
-    with _AI_SNIPER_LOCK:
+    if not force_recompute:
         cached = _AI_SNIPER_CACHE.get(trade_date_str)
         _ttl = 10.0 if (cached and len(cached[1]) == 0 and is_live_today) else 75.0
         if cached and (time.time() - cached[0]) < _ttl:
             return cached[1]
-        return _scan_ai_sniper_setups_impl(trade_date_str, min_score, min_ltp)
+        if use_db_cache:
+            db_c = db.get_radar_cache(f"ai_sniper:{trade_date_str}")
+            if db_c and isinstance(db_c.get("payload"), list):
+                _AI_SNIPER_CACHE[trade_date_str] = (time.time(), db_c["payload"])
+                return db_c["payload"]
+
+    with _AI_SNIPER_LOCK:
+        if not force_recompute:
+            cached = _AI_SNIPER_CACHE.get(trade_date_str)
+            _ttl = 10.0 if (cached and len(cached[1]) == 0 and is_live_today) else 75.0
+            if cached and (time.time() - cached[0]) < _ttl:
+                return cached[1]
+        res = _scan_ai_sniper_setups_impl(trade_date_str, min_score, min_ltp)
+        if use_db_cache:
+            try:
+                db.set_radar_cache(f"ai_sniper:{trade_date_str}", trade_date_str, res, source_max_ts=db.get_max_candle_ts("5m"))
+            except Exception:
+                pass
+        return res
 
 
 def _eval_ai_forward_outcome(

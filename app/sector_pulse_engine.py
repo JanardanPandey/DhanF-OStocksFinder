@@ -18,10 +18,16 @@ from app.tradefinder_orderblock_engine import _SECTOR_MAP
 _TRADING_DATES_CACHE: dict[str, Any] = {"ts": 0.0, "dates": []}
 
 
-def _get_trading_dates_desc(limit: int = 30) -> list[str]:
+def _get_trading_dates_desc(limit: int = 30, force_recompute: bool = False) -> list[str]:
     now_t = time.time()
-    if _TRADING_DATES_CACHE["dates"] and (now_t - _TRADING_DATES_CACHE["ts"]) < 120.0:
+    if not force_recompute and _TRADING_DATES_CACHE["dates"] and (now_t - _TRADING_DATES_CACHE["ts"]) < 120.0:
         return _TRADING_DATES_CACHE["dates"][:limit]
+    if not force_recompute:
+        db_c = db.get_radar_cache("avail_dates_sp")
+        if db_c and isinstance(db_c.get("payload"), list) and db_c["payload"]:
+            _TRADING_DATES_CACHE["dates"] = db_c["payload"]
+            _TRADING_DATES_CACHE["ts"] = now_t
+            return db_c["payload"][:limit]
     cutoff_ts = int(now_t - 45 * 86400)
     with db.connect() as conn:
         rows = conn.execute(
@@ -40,6 +46,10 @@ def _get_trading_dates_desc(limit: int = 30) -> list[str]:
     if dates:
         _TRADING_DATES_CACHE["dates"] = dates
         _TRADING_DATES_CACHE["ts"] = now_t
+        try:
+            db.set_radar_cache("avail_dates_sp", "global", dates, source_max_ts=db.get_max_candle_ts("5m"))
+        except Exception:
+            pass
     return dates[:limit]
 
 
@@ -741,7 +751,17 @@ def _compute_sector_pulse_sync(target_date: str | None = None) -> dict[str, Any]
     }
 
 
-async def get_sector_pulse_radar(target_date: str | None = None, include_options: bool = True) -> dict[str, Any]:
+async def get_sector_pulse_radar(
+    target_date: str | None = None,
+    include_options: bool = True,
+    force_recompute: bool = False,
+) -> dict[str, Any]:
+    cache_key = f"sector_pulse:{target_date or '__latest__'}"
+    if not force_recompute:
+        db_c = db.get_radar_cache(cache_key)
+        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("ok"):
+            return db_c["payload"]
+
     res = await asyncio.to_thread(_compute_sector_pulse_sync, target_date)
     if not res.get("ok"):
         return res
@@ -794,6 +814,16 @@ async def get_sector_pulse_radar(target_date: str | None = None, include_options
                 pass
 
         await asyncio.gather(*[_fetch_opt(it) for it in res["top10_setups"]], return_exceptions=True)
+
+    try:
+        src_ts = db.get_max_candle_ts("5m")
+        actual_d = str(res.get("target_date") or target_date or "")
+        if actual_d:
+            db.set_radar_cache(f"sector_pulse:{actual_d}", actual_d, res, source_max_ts=src_ts)
+        if target_date is None:
+            db.set_radar_cache("sector_pulse:__latest__", actual_d, res, source_max_ts=src_ts)
+    except Exception:
+        pass
 
     return res
 
@@ -1293,15 +1323,30 @@ def _compute_smart_money_radar_sync(target_date: str | None = None) -> dict[str,
     }
 
 
-async def get_smart_money_radar(target_date: str | None = None) -> dict[str, Any]:
+async def get_smart_money_radar(target_date: str | None = None, force_recompute: bool = False) -> dict[str, Any]:
     import time as _time
     key = target_date or "__latest__"
-    cached = _SM_CACHE.get(key)
-    if cached and (_time.monotonic() - cached[0]) < 60.0:
-        return cached[1]
+    if not force_recompute:
+        cached = _SM_CACHE.get(key)
+        if cached and (_time.monotonic() - cached[0]) < 60.0:
+            return cached[1]
+        db_c = db.get_radar_cache(f"smart_money:{key}")
+        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("ok"):
+            _SM_CACHE[key] = (_time.monotonic(), db_c["payload"])
+            return db_c["payload"]
     res = await asyncio.to_thread(_compute_smart_money_radar_sync, target_date)
     if res.get("ok"):
         _SM_CACHE[key] = (_time.monotonic(), res)
+        try:
+            src_ts = db.get_max_candle_ts("5m")
+            actual_d = str(res.get("target_date") or target_date or "")
+            if actual_d:
+                db.set_radar_cache(f"smart_money:{actual_d}", actual_d, res, source_max_ts=src_ts)
+                _SM_CACHE[actual_d] = (_time.monotonic(), res)
+            if target_date is None:
+                db.set_radar_cache("smart_money:__latest__", actual_d, res, source_max_ts=src_ts)
+        except Exception:
+            pass
     return res
 
 
@@ -1613,13 +1658,28 @@ async def get_htf_pullback_monitor(target_date: str | None = None) -> dict[str, 
     return res
 
 
-async def get_coil_radar(target_date: str | None = None) -> dict[str, Any]:
+async def get_coil_radar(target_date: str | None = None, force_recompute: bool = False) -> dict[str, Any]:
     import time as _time
     key = target_date or "__latest__"
-    cached = _COIL_CACHE.get(key)
-    if cached and (_time.monotonic() - cached[0]) < 60.0:
-        return cached[1]
+    if not force_recompute:
+        cached = _COIL_CACHE.get(key)
+        if cached and (_time.monotonic() - cached[0]) < 60.0:
+            return cached[1]
+        db_c = db.get_radar_cache(f"coil_radar:{key}")
+        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("ok"):
+            _COIL_CACHE[key] = (_time.monotonic(), db_c["payload"])
+            return db_c["payload"]
     res = await asyncio.to_thread(_compute_coil_radar_sync, target_date)
     if res.get("ok"):
         _COIL_CACHE[key] = (_time.monotonic(), res)
+        try:
+            src_ts = db.get_max_candle_ts("5m")
+            actual_d = str(res.get("target_date") or target_date or "")
+            if actual_d:
+                db.set_radar_cache(f"coil_radar:{actual_d}", actual_d, res, source_max_ts=src_ts)
+                _COIL_CACHE[actual_d] = (_time.monotonic(), res)
+            if target_date is None:
+                db.set_radar_cache("coil_radar:__latest__", actual_d, res, source_max_ts=src_ts)
+        except Exception:
+            pass
     return res

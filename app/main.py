@@ -155,40 +155,61 @@ async def _live_5m_candle_sync_loop() -> None:
 
 
 async def _radar_prewarm_loop() -> None:
-    """Pre-warms HTF, AI, and TradeFinder caches on trading days (once on boot on holidays)."""
+    """Background worker: when new 5m candles arrive (or cache is missing), recomputes all radars and persists to SQLite."""
     await asyncio.sleep(3)
-    prewarmed_off_day = False
     while True:
         try:
-            trading_today = is_trading_day()
-            if not trading_today and prewarmed_off_day:
-                await asyncio.sleep(300)
-                continue
             from app.liquidity_engine import get_available_liquidity_dates, scan_point_in_time_liquidity_setups
             from app.ai_confluence_engine import scan_ai_sniper_setups
             from app.tradefinder_orderblock_engine import scan_tradefinder_rfactor
+            from app.sector_pulse_engine import (
+                _get_trading_dates_desc,
+                get_coil_radar,
+                get_sector_pulse_radar,
+                get_smart_money_radar,
+            )
+
+            max_ts = await asyncio.to_thread(db.get_max_candle_ts, "5m")
+            last_worker_ts = int(await asyncio.to_thread(db.get_job_state, "radar_worker_max_ts", "0") or 0)
             avail = await asyncio.to_thread(get_available_liquidity_dates)
             today_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
             d = today_ist if today_ist in avail else (avail[0] if avail else today_ist)
-            await asyncio.to_thread(scan_point_in_time_liquidity_setups, d)
-            await asyncio.to_thread(scan_ai_sniper_setups, d)
-            await asyncio.to_thread(scan_tradefinder_rfactor, d)
-            if not trading_today:
-                prewarmed_off_day = True
+
+            missing_any = any(
+                await asyncio.to_thread(db.get_radar_cache, k) is None
+                for k in (
+                    "smart_money:__latest__",
+                    "coil_radar:__latest__",
+                    "tradefinder:__latest__:10",
+                    "sector_pulse:__latest__",
+                    "liquidity:__latest__",
+                    f"ai_sniper:{d}",
+                )
+            )
+
+            if max_ts > last_worker_ts or missing_any:
+                await asyncio.to_thread(_get_trading_dates_desc, 30, True)
+                await get_smart_money_radar(force_recompute=True)
+                await get_coil_radar(force_recompute=True)
+                await asyncio.to_thread(scan_tradefinder_rfactor, None, 10, True)
+                await get_sector_pulse_radar(include_options=is_market_hours(start_hhmm=915, end_hhmm=1535), force_recompute=True)
+                await asyncio.to_thread(scan_point_in_time_liquidity_setups, d, 2.0, 10.0, None, True)
+                await asyncio.to_thread(scan_ai_sniper_setups, d, 70, 100.0, True)
+                await asyncio.to_thread(db.set_job_state, "radar_worker_max_ts", str(max_ts))
         except Exception as exc:
-            log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder caches", exc)
-        await asyncio.sleep(55 if is_trading_day() else 300)
+            log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder/Coil/SmartMoney caches", exc)
+        await asyncio.sleep(30 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 300)
 
 
 async def _auto_retrain_loop() -> None:
     """Runs incremental post-market self-learning & LightGBM retrain once per NSE trading day after 15:45 IST."""
     await asyncio.sleep(30)
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
-    last_retrained_date = ""
     while True:
         try:
             now_ist = datetime.datetime.now(tz_ist)
             today_ist = now_ist.date().isoformat()
+            last_retrained_date = await asyncio.to_thread(db.get_job_state, "last_retrained_date", "")
             after_close = (now_ist.hour > 15) or (now_ist.hour == 15 and now_ist.minute >= 45)
             if is_trading_day(now_ist.date()) and after_close and last_retrained_date != today_ist:
                 from app.liquidity_engine import get_available_liquidity_dates
@@ -198,7 +219,7 @@ async def _auto_retrain_loop() -> None:
                 if today_ist in avail:
                     await asyncio.to_thread(run_daily_pipeline, trade_date=today_ist, auto_retrain=True)
                     await asyncio.to_thread(write_daily_error_digest, today_ist)
-                    last_retrained_date = today_ist
+                    await asyncio.to_thread(db.set_job_state, "last_retrained_date", today_ist)
         except Exception as exc:
             log_app_error("auto_retrain", "Post-market AI self-learning & LightGBM retrain", exc)
         await asyncio.sleep(900)

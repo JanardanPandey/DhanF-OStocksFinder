@@ -352,7 +352,11 @@ def _load_20d_time_matched_and_pdhl(active_date: str) -> tuple[dict[str, tuple[f
         return pdhl_map, tm_map
 
 
-def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> dict[str, Any]:
+def scan_tradefinder_rfactor(
+    trade_date: str | None = None,
+    top_n: int = 10,
+    force_recompute: bool = False,
+) -> dict[str, Any]:
     """
     TradeFinder.in Aakash Playbook (60D Backtest PF 1.48 Top-2 / 1.34 Top-5):
     - 20D Time-Matched R-Factor (Rel Cum Vol * Rel Cum Range * Staircase)
@@ -360,13 +364,19 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
     - Morning Base Intact (09:15-09:30 Low/High Hold)
     - PDH/PDL Break + VWAP Aligned + 09:45+ Confirmation Entry (no 09:30 spike chase)
     """
+    if not force_recompute:
+        from app.database import db
+        db_c = db.get_radar_cache(f"tradefinder:{trade_date or '__latest__'}:{top_n}")
+        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("trade_date"):
+            return db_c["payload"]
+
     day_df, _, active_date, avail_dates, max_ts = _load_day_and_50d_baselines(trade_date)
     today_str = datetime.datetime.now(_ist_tz()).strftime("%Y-%m-%d")
     if day_df.empty or not active_date:
         return {"trade_date": active_date, "today_date": today_str, "available_dates": avail_dates, "setups": [], "summary": {}}
 
     cache_key = ("tf_aakash_v3", active_date, top_n, max_ts)
-    if cache_key in _RESULT_CACHE:
+    if not force_recompute and cache_key in _RESULT_CACHE:
         return _RESULT_CACHE[cache_key]
 
     pdhl_map, tm_map = _load_20d_time_matched_and_pdhl(active_date)
@@ -603,6 +613,13 @@ def scan_tradefinder_rfactor(trade_date: str | None = None, top_n: int = 10) -> 
         },
     }
     _RESULT_CACHE[cache_key] = res
+    try:
+        from app.database import db
+        db.set_radar_cache(f"tradefinder:{active_date}:{top_n}", active_date, res, source_max_ts=max_ts)
+        if trade_date is None:
+            db.set_radar_cache(f"tradefinder:__latest__:{top_n}", active_date, res, source_max_ts=max_ts)
+    except Exception:
+        pass
     return res
 
 
@@ -894,4 +911,11 @@ def scan_orderblock_com_setups(trade_date: str | None = None, top_n: int = 10) -
         },
     }
     _RESULT_CACHE[cache_key] = res
+    try:
+        from app.database import db
+        db.set_radar_cache(f"tradefinder:{active_date}:{top_n}", active_date, res, source_max_ts=max_ts)
+        if trade_date is None:
+            db.set_radar_cache(f"tradefinder:__latest__:{top_n}", active_date, res, source_max_ts=max_ts)
+    except Exception:
+        pass
     return res

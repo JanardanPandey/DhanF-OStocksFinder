@@ -490,11 +490,19 @@ def scan_point_in_time_liquidity_setups(
     min_rr: float = 2.0,
     min_reward_pts: float = 10.0,
     outcome_filter: str | None = None,
+    force_recompute: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Simulate or evaluate candle-by-candle point-in-time liquidity setups across all F&O stocks.
     Walks forward from 09:15 AM to evaluate setups, patterns, volume signatures, and post-entry outcomes.
     """
+    use_db_cache = (outcome_filter is None and min_rr == 2.0 and min_reward_pts == 10.0)
+    raw_key = str(trade_date)[:10] if trade_date else "__latest__"
+    if use_db_cache and not force_recompute:
+        db_c = db.get_radar_cache(f"liquidity:{raw_key}")
+        if db_c and isinstance(db_c.get("payload"), list):
+            return db_c["payload"]
+
     avail = get_available_liquidity_dates()
     if not trade_date:
         trade_date = avail[0] if avail else datetime.date.today()
@@ -1215,4 +1223,13 @@ def scan_point_in_time_liquidity_setups(
     setups = filter_oi_conflicts(setups, trade_date.isoformat())
 
     setups.sort(key=_trigger_sort_key, reverse=True)
+    if use_db_cache:
+        try:
+            d_str = trade_date.isoformat()
+            src_ts = db.get_max_candle_ts("5m")
+            db.set_radar_cache(f"liquidity:{d_str}", d_str, setups, source_max_ts=src_ts)
+            if raw_key == "__latest__":
+                db.set_radar_cache("liquidity:__latest__", d_str, setups, source_max_ts=src_ts)
+        except Exception:
+            pass
     return setups
