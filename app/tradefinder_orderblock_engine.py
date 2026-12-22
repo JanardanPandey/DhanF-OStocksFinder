@@ -116,7 +116,7 @@ def _load_day_and_50d_baselines(
                 FROM candles
                 WHERE timeframe='5m' AND ts >= ?
                 GROUP BY d
-                HAVING syms >= 40
+                HAVING syms >= 20
                 ORDER BY d DESC
                 LIMIT 60
                 """,
