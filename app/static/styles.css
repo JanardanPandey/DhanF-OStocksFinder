@@ -1374,10 +1374,11 @@ dialog.quick-token-dialog {
 }
 
 .board-col {
-  background: rgba(18, 24, 36, 0.85);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.9rem;
+  box-shadow: var(--card-shadow, none);
 }
 .board-col-bull {
   border-top: 3px solid var(--bull);
@@ -1391,7 +1392,7 @@ dialog.quick-token-dialog {
   justify-content: space-between;
   margin-bottom: 0.75rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--border);
 }
 .board-col-header h3 {
   margin: 0;
@@ -1754,11 +1755,12 @@ dialog.quick-token-dialog {
   min-width: 155px;
 }
 .tf-drilldown-card {
-  background: rgba(18, 24, 36, 0.94);
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: var(--surface);
+  border: 1px solid var(--accent);
   border-radius: 12px;
   padding: 0.85rem 1rem;
   margin-bottom: 1rem;
+  box-shadow: var(--card-shadow, none);
 }
 
 /* =========================================================
