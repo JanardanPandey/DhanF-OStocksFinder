@@ -15,8 +15,14 @@ from app.market_recorder import TZ_IST, _compute_nifty_regime
 from app.tradefinder_orderblock_engine import _SECTOR_MAP
 
 
+_TRADING_DATES_CACHE: dict[str, Any] = {"ts": 0.0, "dates": []}
+
+
 def _get_trading_dates_desc(limit: int = 30) -> list[str]:
-    cutoff_ts = int(time.time() - 90 * 86400)
+    now_t = time.time()
+    if _TRADING_DATES_CACHE["dates"] and (now_t - _TRADING_DATES_CACHE["ts"]) < 120.0:
+        return _TRADING_DATES_CACHE["dates"][:limit]
+    cutoff_ts = int(now_t - 45 * 86400)
     with db.connect() as conn:
         rows = conn.execute(
             """
@@ -28,9 +34,13 @@ def _get_trading_dates_desc(limit: int = 30) -> list[str]:
             ORDER BY d DESC
             LIMIT ?
             """,
-            (cutoff_ts, limit),
+            (cutoff_ts, max(limit, 30)),
         ).fetchall()
-    return [r["d"] for r in rows if r["d"]]
+    dates = [r["d"] for r in rows if r["d"]]
+    if dates:
+        _TRADING_DATES_CACHE["dates"] = dates
+        _TRADING_DATES_CACHE["ts"] = now_t
+    return dates[:limit]
 
 
 def _load_universe_5m_window(target_date: str, lookback_days: int = 22) -> pd.DataFrame:
