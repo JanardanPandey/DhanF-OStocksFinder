@@ -1044,62 +1044,30 @@ def score_setup_confluence(
 
     if direction == "LONG":
         top_l, bot_l = max(std_p, cam_r2), min(std_p, cam_r2)
-        # 1. Fresh Camarilla R4 Crossover
-        if is_r4_conf and cam_r4 > 0 and prev_vwap <= cam_r4 and curr_vwap > cam_r4 and bar_c >= cam_r4:
-            if has_fresh_headroom_long:
-                is_fresh_r4_ignition = True
-                pivot_cross_bonus = 10
-        # 1b. Pivot Launchpad (Tight P <-> Cam R2 <= 0.25% + Room to Cam R4 >= 0.70%)
-        elif std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_series_so_far.min()) <= bot_l * 1.001 and prev_vwap <= top_l < curr_vwap and bar_c >= top_l and bar_c > bar_o:
+        # 1. Pivot Launchpad (Tight P <-> Cam R2 <= 0.25% + Room to Cam R4 >= 0.70%)
+        if std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_series_so_far.min()) <= bot_l * 1.001 and prev_vwap <= top_l < curr_vwap and bar_c >= top_l and bar_c > bar_o:
             if has_fresh_headroom_long and float(feats.get("upper_wick_pct", 0.0)) < 0.38:
                 pivot_cross_bonus = 10
                 std_pivot_tag = f"Pivot Launchpad P↔R2 ({gap_pr2:.2f}% | Room {room_r2_r4:.2f}%)"
-        # 1c. All-3 Tight Cluster Breakout (P, Cam R2, Cam R4 <= 1.25%)
-        elif std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and prev_vwap <= cam_r4 < curr_vwap and bar_c >= cam_r4 and bar_c > bar_o:
-            if has_fresh_headroom_long and float(feats.get("upper_wick_pct", 0.0)) < 0.38:
-                is_fresh_r4_ignition = True
-                pivot_cross_bonus = 10
-                std_pivot_tag = f"Tight Cluster P-R2-R4 ({span_l:.2f}%)"
-        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot R2
-        elif std_p > 0 and vwap_touched_p_from_below and prev_vwap <= std_r2 < curr_vwap and bar_c >= std_r2 and bar_c > bar_o:
+        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot R2 / Cam R2
+        elif std_p > 0 and vwap_touched_p_from_below and ((std_r2 > 0 and prev_vwap <= std_r2 < curr_vwap and bar_c >= std_r2) or (cam_r2 > 0 and prev_vwap <= cam_r2 < curr_vwap and bar_c >= cam_r2)) and bar_c > bar_o:
             if has_fresh_headroom_long:
                 pivot_cross_bonus = 10
-                std_pivot_tag = f"Pivot P->R2 (₹{std_r2:,.1f})"
-        # 3. VWAP Holding Ahead of R4 with Fresh Headroom + Volume/Wick/OI Blocker Gates
-        capped_ce = bool(max_ce > 0 and max_ce * 0.990 <= bar_c <= max_ce * 1.003)
-        if pivot_cross_bonus == 0 and is_r4_conf and cam_r4 > 0 and curr_vwap > cam_r4 and bar_c >= cam_r4 and bar_c > bar_o:
-            if has_fresh_headroom_long and has_hold_vol and dead_cat_penalty == 0 and float(feats.get("upper_wick_pct", 0.0)) < 0.40 and not capped_ce:
-                is_r4_vwap_hold = True
-                pivot_cross_bonus = 8
+                lvl_px = cam_r2 if (cam_r2 > 0 and prev_vwap <= cam_r2 < curr_vwap) else std_r2
+                std_pivot_tag = f"Pivot P->R2 (₹{lvl_px:,.1f})"
     elif direction == "SHORT":
         top_s, bot_s = max(std_p, cam_s2), min(std_p, cam_s2)
-        # 1. Fresh Camarilla S4 Crossover
-        if is_s4_conf and cam_s4 > 0 and prev_vwap >= cam_s4 and curr_vwap < cam_s4 and bar_c <= cam_s4:
-            if has_fresh_headroom_short:
-                is_fresh_s4_ignition = True
-                pivot_cross_bonus = 10
-        # 1b. Pivot Launchpad (Tight P <-> Cam S2 <= 0.25% + Room to Cam S4 >= 0.70%)
-        elif std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_series_so_far.max()) >= top_s * 0.999 and prev_vwap >= bot_s > curr_vwap and bar_c <= bot_s and bar_c < bar_o:
+        # 1. Pivot Launchpad (Tight P <-> Cam S2 <= 0.25% + Room to Cam S4 >= 0.70%)
+        if std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_series_so_far.max()) >= top_s * 0.999 and prev_vwap >= bot_s > curr_vwap and bar_c <= bot_s and bar_c < bar_o:
             if has_fresh_headroom_short and float(feats.get("lower_wick_pct", 0.0)) < 0.38:
                 pivot_cross_bonus = 10
                 std_pivot_tag = f"Pivot Launchpad P↔S2 ({gap_ps2:.2f}% | Room {room_s2_s4:.2f}%)"
-        # 1c. All-3 Tight Cluster Breakdown (P, Cam S2, Cam S4 <= 1.25%)
-        elif std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and prev_vwap >= cam_s4 > curr_vwap and bar_c <= cam_s4 and bar_c < bar_o:
-            if has_fresh_headroom_short and float(feats.get("lower_wick_pct", 0.0)) < 0.38:
-                is_fresh_s4_ignition = True
-                pivot_cross_bonus = 10
-                std_pivot_tag = f"Tight Cluster P-S2-S4 ({span_s:.2f}%)"
-        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot S2
-        elif std_p > 0 and vwap_touched_p_from_above and prev_vwap >= std_s2 > curr_vwap and bar_c <= std_s2 and bar_c < bar_o:
+        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot S2 / Cam S2
+        elif std_p > 0 and vwap_touched_p_from_above and ((std_s2 > 0 and prev_vwap >= std_s2 > curr_vwap and bar_c <= std_s2) or (cam_s2 > 0 and prev_vwap >= cam_s2 > curr_vwap and bar_c <= cam_s2)) and bar_c < bar_o:
             if has_fresh_headroom_short:
                 pivot_cross_bonus = 10
-                std_pivot_tag = f"Pivot P->S2 (₹{std_s2:,.1f})"
-        # 3. VWAP Holding Below S4 with Fresh Headroom + Volume/Wick/OI Blocker Gates
-        capped_pe = bool(max_pe > 0 and max_pe * 0.997 <= bar_c <= max_pe * 1.010)
-        if pivot_cross_bonus == 0 and is_s4_conf and cam_s4 > 0 and curr_vwap < cam_s4 and bar_c <= cam_s4 and bar_c < bar_o:
-            if has_fresh_headroom_short and has_hold_vol and dead_cat_penalty == 0 and float(feats.get("lower_wick_pct", 0.0)) < 0.40 and not capped_pe:
-                is_s4_vwap_hold = True
-                pivot_cross_bonus = 8
+                lvl_px = cam_s2 if (cam_s2 > 0 and prev_vwap >= cam_s2 > curr_vwap) else std_s2
+                std_pivot_tag = f"Pivot P->S2 (₹{lvl_px:,.1f})"
 
     # 6b. 5-Minute ADX + Supertrend Momentum Confirmation
     adx_st_bonus = 0
@@ -1950,18 +1918,12 @@ def _scan_ai_sniper_setups_impl(
             capped_ce = bool(max_ce > 0 and max_ce * 0.990 <= c <= max_ce * 1.003)
             capped_pe = bool(max_pe > 0 and max_pe * 0.997 <= c <= max_pe * 1.010)
 
-            fresh_r4 = bool(t >= 2 and is_r4_conf and cam_r4 > 0 and pw <= cam_r4 < cw and c >= cam_r4 and up_wick < 0.45 and not ov_pivot_l)
-            fresh_s4 = bool(t >= 2 and is_s4_conf and cam_s4 > 0 and pw >= cam_s4 > cw and c <= cam_s4 and dn_wick < 0.45 and not ov_pivot_s)
             top_l, bot_l = max(std_p, cam_r2), min(std_p, cam_r2)
             top_s, bot_s = max(std_p, cam_s2), min(std_p, cam_s2)
             pivot_lp_l = bool(t >= 2 and std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_s.min()) <= bot_l * 1.001 and pw <= top_l < cw and c >= top_l and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
             pivot_lp_s = bool(t >= 2 and std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_s.max()) >= top_s * 0.999 and pw >= bot_s > cw and c <= bot_s and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_l = bool(t >= 2 and std_p > 0 and cam_r4 > 0 and span_l <= 1.25 and pw <= cam_r4 < cw and c >= cam_r4 and c > o and not ov_pivot_l and up_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            cluster_bo_s = bool(t >= 2 and std_p > 0 and cam_s4 > 0 and span_s <= 1.25 and pw >= cam_s4 > cw and c <= cam_s4 and c < o and not ov_pivot_s and dn_wick < 0.35 and (sym_rf >= 1.5 or bar_vol_r >= 2.0))
-            p_to_r2 = bool(t >= 2 and std_p > 0 and cam_r2 > std_p and p_from_below and pw <= cam_r2 < cw and c >= cam_r2 and c > o and not ov_pivot_l)
-            p_to_s2 = bool(t >= 2 and std_p > 0 and cam_s2 < std_p and p_from_above and pw >= cam_s2 > cw and c <= cam_s2 and c < o and not ov_pivot_s)
-            hold_r4 = bool(is_r4_conf and cam_r4 > 0 and cw > cam_r4 and c >= cam_r4 and c > o and not ov_l and hold_vol_ok and up_wick < 0.38 and not dead_cat_l and not capped_ce)
-            hold_s4 = bool(is_s4_conf and cam_s4 > 0 and cw < cam_s4 and c <= cam_s4 and c < o and not ov_s and hold_vol_ok and dn_wick < 0.38 and not dead_cat_s and not capped_pe)
+            p_to_r2 = bool(t >= 2 and std_p > 0 and p_from_below and ((cam_r2 > std_p and pw <= cam_r2 < cw and c >= cam_r2) or (std_r2 > std_p and pw <= std_r2 < cw and c >= std_r2)) and c > o and not ov_pivot_l)
+            p_to_s2 = bool(t >= 2 and std_p > 0 and p_from_above and ((cam_s2 < std_p and pw >= cam_s2 > cw and c <= cam_s2) or (std_s2 < std_p and pw >= std_s2 > cw and c <= std_s2)) and c < o and not ov_pivot_s)
             ce_def = bool(max_ce > 0 and abs(h - max_ce) / max_ce <= 0.006 and (c < o or (h - max(o, c)) / rng >= 0.40) and c <= cw * 1.001)
             pe_def = bool(max_pe > 0 and abs(l - max_pe) / max_pe <= 0.006 and (c > o or (min(o, c) - l) / rng >= 0.40) and c >= cw * 0.999)
             ce_sqz = bool(max_ce > 0 and c >= max_ce and (c - max_ce) / max_ce <= 0.015 and c > o and c > cw)
@@ -1992,22 +1954,26 @@ def _scan_ai_sniper_setups_impl(
             chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or (not allow_gap_over_3pct and move_pdc_pct >= 3.0))
 
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or pivot_lp_l or p_to_r2 or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
                     "Call Wall Squeeze" if ce_sqz
                     else ("Put Wall Defense" if pe_def
+                    else ("Pivot Launchpad P↔R2" if pivot_lp_l
+                    else ("Pivot P→R2 (VWAP)" if p_to_r2
                     else ("5M Open-Drive" if od_l
                     else ("Early Staircase Momentum" if stair_l
-                    else "Contraction Breakout")))
+                    else "Contraction Breakout")))))
                 )
                 cands.append(("LONG", tt, None, None))
-            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or pivot_lp_s or p_to_s2 or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
                 tt = (
                     "Put Wall Squeeze" if pe_sqz
                     else ("Call Wall Defense" if ce_def
+                    else ("Pivot Launchpad P↔S2" if pivot_lp_s
+                    else ("Pivot P→S2 (VWAP)" if p_to_s2
                     else ("5M Open-Drive" if od_s
                     else ("Early Staircase Momentum" if stair_s
-                    else "Contraction Breakout")))
+                    else "Contraction Breakout")))))
                 )
                 cands.append(("SHORT", tt, None, None))
             if lvp_hit is not None:
