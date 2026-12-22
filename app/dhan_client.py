@@ -71,10 +71,27 @@ class DhanClient:
     """Async DhanHQ v2 client with scrip master sync, rate limiting, and demo fallback."""
 
     def __init__(self) -> None:
-        self._sem = asyncio.Semaphore(4)
+        # Dedicated DhanHQ v2 rate-limit controls (separate from AngelOne SmartAPI)
+        self._dhan_sem = asyncio.Semaphore(4)
+        self._sem = self._dhan_sem
+        self._dhan_rate_lock = asyncio.Lock()
+        self._last_dhan_call: float = 0.0
+        self._dhan_cooldown_until: float = 0.0
+
+        # Dedicated AngelOne fallback concurrency cap (pacing & cooldown live in AngelOneClient)
+        self._ao_sem = asyncio.Semaphore(2)
+
         self._last_auth_error: str | None = None
         self._auth_ok: bool | None = None
         self._last_auth_check: float = 0.0
+
+    async def _pace_dhan(self, min_interval: float = 0.12) -> None:
+        async with self._dhan_rate_lock:
+            now = time.monotonic()
+            wait = min_interval - (now - self._last_dhan_call)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_dhan_call = time.monotonic()
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -323,36 +340,29 @@ class DhanClient:
             inst = db.get_instrument(symbol)
 
         auth = await self.check_auth()
-        if auth["connected"] and inst is not None:
+        if auth["connected"] and inst is not None and time.monotonic() >= self._dhan_cooldown_until:
             df = await self._fetch_dhan_candles(inst, timeframe, lookback_bars)
             if not df.empty:
                 db.save_candles(symbol, timeframe, df.to_dict("records"))
                 return df.tail(lookback_bars).reset_index(drop=True), "live"
 
-        # AngelOne SmartAPI TOTP Auto-Login Fallback ONLY when Dhan is disconnected/unavailable
-        if not auth["connected"]:
-            if not hasattr(self, "_ao_sem"):
-                self._ao_sem = asyncio.Semaphore(1)
-            async with self._ao_sem:
-                if time.monotonic() >= getattr(self, "_ao_cooldown_until", 0.0):
-                    try:
-                        from Angleone.client import angel_client
+        # AngelOne SmartAPI TOTP Auto-Login Fallback whenever Dhan is disconnected or failed/empty
+        async with self._ao_sem:
+            try:
+                from Angleone.client import angel_client
 
-                        days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
-                        ao_df = await asyncio.wait_for(
-                            asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
-                            timeout=12.0,
-                        )
-                        await asyncio.sleep(1.20)
-                        if ao_df is not None and not ao_df.empty:
-                            ao_df["oi"] = 0.0
-                            db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
-                            return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
-                    except Exception as exc:
-                        from app.error_logger import log_app_error
-                        log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
-                        if "access rate" in str(exc).lower() or "rate" in str(exc).lower():
-                            self._ao_cooldown_until = time.monotonic() + 45.0
+                days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else (75 if timeframe == "1h" else max(365, lookback_bars * 2)))
+                ao_df = await asyncio.wait_for(
+                    asyncio.to_thread(angel_client.get_historical_candles, symbol, timeframe, days_back),
+                    timeout=15.0,
+                )
+                if ao_df is not None and not ao_df.empty:
+                    ao_df["oi"] = 0.0
+                    db.save_candles(symbol, timeframe, ao_df.to_dict("records"))
+                    return ao_df.tail(lookback_bars).reset_index(drop=True), "live_angel"
+            except Exception as exc:
+                from app.error_logger import log_app_error
+                log_app_error("dhan_client", f"AngelOne fallback candles ({symbol} {timeframe})", exc)
 
         # Fallback to stored real SQLite candles (from live sync or imported historical cache)
         min_bars = 20 if timeframe == "1D" else 30
@@ -370,8 +380,8 @@ class DhanClient:
         now_ist = datetime.now(IST)
         sec_id = str(inst["equity_security_id"])
 
-        async with self._sem:
-            await asyncio.sleep(0.12)
+        async with self._dhan_sem:
+            await self._pace_dhan(0.12)
             try:
                 async with httpx.AsyncClient(timeout=15.0) as client:
                     if timeframe == "1D":
@@ -413,6 +423,9 @@ class DhanClient:
                     if resp.status_code == 401:
                         self._auth_ok = False
                         self._last_auth_error = "DH-901: Token invalid or expired"
+                        return pd.DataFrame()
+                    if resp.status_code == 429:
+                        self._dhan_cooldown_until = time.monotonic() + 15.0
                         return pd.DataFrame()
                     if resp.status_code != 200:
                         return pd.DataFrame()
@@ -471,6 +484,23 @@ class DhanClient:
                             return out, "live"
                 except Exception:
                     pass
+
+        # AngelOne SmartAPI TOTP Auto-Login Fallback for Batch LTP
+        try:
+            from Angleone.client import angel_client
+
+            ao_ltp = await asyncio.to_thread(angel_client.get_batch_quotes, symbols, "LTP")
+            if ao_ltp:
+                out_ao = {
+                    sym_u: float(q["ltp"])
+                    for sym_u, q in ao_ltp.items()
+                    if float(q.get("ltp") or 0.0) > 0.0
+                }
+                if out_ao:
+                    return out_ao, "live_angel"
+        except Exception as exc:
+            from app.error_logger import log_app_error
+            log_app_error("dhan_client", "AngelOne fallback batch LTP", exc)
 
         # Cached SQLite fallback before demo simulation
         out_sim: dict[str, float] = {}

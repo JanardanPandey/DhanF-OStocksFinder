@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -42,6 +43,16 @@ class AngelOneClient:
         self._fut_map: dict[str, list[dict[str, Any]]] = {}
         self._opt_map: dict[str, list[dict[str, Any]]] = {}
         self._master_loaded: bool = False
+
+        # Dedicated thread-safe rate limiters & cooldowns for AngelOne SmartAPI
+        # Historical getCandleData: ~3 req/s limit -> pace at 0.50s (2 req/s)
+        # MarketData getMarketData: ~10 req/s limit -> pace at 0.15s (~6.5 req/s)
+        self._candle_lock = threading.Lock()
+        self._last_candle_call: float = 0.0
+        self._candle_cooldown_until: float = 0.0
+        self._market_lock = threading.Lock()
+        self._last_market_call: float = 0.0
+        self._market_cooldown_until: float = 0.0
 
     def login(self, force: bool = False) -> dict[str, Any]:
         """Auto-login via TOTP and cache JWT + feedToken for the trading day."""
@@ -110,18 +121,50 @@ class AngelOneClient:
         self._master_loaded = True
         return {"eq": len(eq_map), "fut": len(fut_map), "opt": len(opt_map)}
 
-    def _call_with_rate_retry(self, fn, *args, **kwargs):
+    def _pace_call(self, lock: threading.Lock, last_attr: str, min_interval: float) -> None:
+        with lock:
+            now = time.monotonic()
+            last_ts = getattr(self, last_attr, 0.0)
+            wait = min_interval - (now - last_ts)
+            if wait > 0:
+                time.sleep(wait)
+            setattr(self, last_attr, time.monotonic())
+
+    def _call_with_rate_retry(
+        self,
+        fn,
+        *args,
+        kind: str = "market",
+        **kwargs,
+    ):
+        is_candle = kind == "candle"
+        cooldown_attr = "_candle_cooldown_until" if is_candle else "_market_cooldown_until"
+        if time.monotonic() < getattr(self, cooldown_attr, 0.0):
+            raise RuntimeError(f"AngelOne {kind} API in rate-limit cooldown")
+
+        lock = self._candle_lock if is_candle else self._market_lock
+        last_attr = "_last_candle_call" if is_candle else "_last_market_call"
+        min_interval = 0.50 if is_candle else 0.15
+
         last_exc = None
-        for attempt in range(3):
+        for attempt in range(2):
+            self._pace_call(lock, last_attr, min_interval)
             try:
-                if attempt > 0:
-                    time.sleep(1.2 * attempt)
-                return fn(*args, **kwargs)
+                resp = fn(*args, **kwargs)
+                # SmartAPI sometimes returns a dict with errorcode/message instead of raising
+                if isinstance(resp, dict) and not resp.get("status"):
+                    msg = str(resp.get("message") or "").lower()
+                    if "access rate" in msg or "exceeding" in msg or "rate" in msg:
+                        raise RuntimeError(f"AngelOne rate limit: {resp.get('message')}")
+                return resp
             except Exception as exc:
                 last_exc = exc
                 msg = str(exc).lower()
                 if "access rate" in msg or "exceeding" in msg or "rate" in msg or "json" in msg:
-                    continue
+                    if attempt == 0:
+                        time.sleep(1.2)
+                        continue
+                    setattr(self, cooldown_attr, time.monotonic() + 15.0)
                 raise
         raise last_exc
 
@@ -158,7 +201,7 @@ class AngelOneClient:
             "fromdate": start_ist.strftime("%Y-%m-%d %H:%M"),
             "todate": end_ist.strftime("%Y-%m-%d %H:%M"),
         }
-        resp = self._call_with_rate_retry(self._smart.getCandleData, params)
+        resp = self._call_with_rate_retry(self._smart.getCandleData, params, kind="candle")
         if not resp or not resp.get("status"):
             raise RuntimeError(f"getCandleData error for {symbol}: {resp}")
 

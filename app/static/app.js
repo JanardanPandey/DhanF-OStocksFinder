@@ -2133,6 +2133,12 @@
     const diag = document.getElementById('auth-diag-msg');
     const banner = document.getElementById('token-expired-banner');
 
+    const angelActive = Boolean(
+      h.angel?.connected ||
+      h.scanner?.data_source === 'live_angel' ||
+      h.breadth?.source === 'live_angel'
+    );
+
     if (banner) {
       const isLive = Boolean(h.auth?.connected);
       banner.hidden = isLive;
@@ -2144,6 +2150,11 @@
       pill.classList.remove('status-demo');
       txt.textContent = `LIVE DHAN (${h.auth.client_id})`;
       diag.textContent = `Connected to DhanHQ v2 as Client ${h.auth.client_id}.`;
+    } else if (angelActive) {
+      pill.classList.add('status-live');
+      pill.classList.remove('status-demo');
+      txt.textContent = 'LIVE ANGELONE (Fallback)';
+      diag.textContent = `Dhan token expired — AngelOne SmartAPI TOTP fallback is active (${h.universe_count || 216} F&O symbols).`;
     } else if (h.scanner?.data_source === 'cached') {
       pill.classList.remove('status-live');
       pill.classList.add('status-demo');

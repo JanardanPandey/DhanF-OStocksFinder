@@ -92,10 +92,11 @@ async def _live_5m_candle_sync_loop() -> None:
     """Keeps 5m candles synced to SQLite during NSE trading hours (skips Sat/Sun/NSE holidays)."""
     await asyncio.sleep(2)
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
-    sem = asyncio.Semaphore(2)
+    dhan_sem = asyncio.Semaphore(4)
+    rr_offset = 0
 
-    async def _sync_one(sym: str) -> None:
-        async with sem:
+    async def _sync_one_dhan(sym: str) -> None:
+        async with dhan_sem:
             try:
                 await asyncio.wait_for(
                     dhan_client.get_candles(sym, "5m", lookback_bars=80, use_cache=False),
@@ -103,7 +104,6 @@ async def _live_5m_candle_sync_loop() -> None:
                 )
             except Exception as exc:
                 log_app_error("live_5m_sync", f"Fetch 5m candles for {sym}", exc)
-            await asyncio.sleep(0.20)
 
     while True:
         try:
@@ -116,7 +116,40 @@ async def _live_5m_candle_sync_loop() -> None:
                     if r.get("symbol") and is_valid_fno_symbol(str(r["symbol"]))
                 ]
                 if syms:
-                    await asyncio.gather(*(_sync_one(s) for s in syms), return_exceptions=True)
+                    auth = await dhan_client.check_auth()
+                    if auth.get("connected"):
+                        await asyncio.gather(*(_sync_one_dhan(s) for s in syms), return_exceptions=True)
+                    else:
+                        # AngelOne fallback mode: prioritize top movers + rotating slice sequentially
+                        # so we stay well below SmartAPI's 3 req/s historical limit without starving charts.
+                        quotes_map, _ = await dhan_client.get_batch_quotes(syms)
+                        movers: list[tuple[float, str]] = []
+                        for s in syms:
+                            q = quotes_map.get(s) or {}
+                            ltp = float(q.get("last_price") or 0.0)
+                            op = float(q.get("open") or ltp)
+                            mv = abs(ltp - op) / op if op > 0 else 0.0
+                            movers.append((mv, s))
+                        movers.sort(reverse=True)
+                        top_movers = [s for _, s in movers[:35]]
+                        rest = [s for _, s in movers[35:]]
+                        rot_slice: list[str] = []
+                        if rest:
+                            rot_slice = [rest[(rr_offset + i) % len(rest)] for i in range(min(20, len(rest)))]
+                            rr_offset = (rr_offset + 20) % len(rest)
+                        target_syms = list(dict.fromkeys(top_movers + rot_slice))
+                        for s in target_syms:
+                            if not is_market_hours(start_hhmm=915, end_hhmm=1535):
+                                break
+                            try:
+                                await asyncio.wait_for(
+                                    dhan_client.get_candles(s, "5m", lookback_bars=80, use_cache=False),
+                                    timeout=16.0,
+                                )
+                            except Exception as exc:
+                                log_app_error("live_5m_sync", f"Fetch 5m candles for {s}", exc)
+                                if "cooldown" in str(exc).lower() or "rate" in str(exc).lower():
+                                    break
         except Exception as exc:
             log_app_error("live_5m_sync", "Live 5m candle sync loop", exc)
         await asyncio.sleep(30)
@@ -327,9 +360,16 @@ async def index() -> FileResponse:
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     auth = await dhan_client.check_auth()
+    from Angleone.client import angel_client
+    angel_configured = bool(angel_client.api_key and angel_client.client_code and angel_client.pin and angel_client.totp_secret)
+    angel_connected = bool(angel_client._smart and angel_client._jwt_token)
     instruments = [i for i in db.get_instruments() if is_valid_fno_symbol(i["symbol"])]
     return {
         "auth": auth,
+        "angel": {
+            "configured": angel_configured,
+            "connected": angel_connected,
+        },
         "scanner": scanner.status,
         "universe_count": len(instruments),
         "setups_count": len(db.get_setups()),

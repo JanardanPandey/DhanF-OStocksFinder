@@ -57,16 +57,15 @@ class MarketScanner:
             ]
         all_syms = sorted(set(universe_syms) | set(cached_syms))
         quotes_map, q_src = await dhan_client.get_batch_quotes(all_syms)
-        if q_src == "live":
-            auth = await dhan_client.check_auth()
-            if auth.get("connected"):
-                movers: list[tuple[float, str]] = []
-                for s, q in quotes_map.items():
-                    ltp = float(q.get("last_price") or 0.0)
-                    op = float(q.get("open") or ltp)
-                    if op > 0:
-                        movers.append((abs(ltp - op) / op, s))
-                movers.sort(reverse=True)
+        if q_src in ("live", "live_angel"):
+            movers: list[tuple[float, str]] = []
+            for s, q in quotes_map.items():
+                ltp = float(q.get("last_price") or 0.0)
+                op = float(q.get("open") or ltp)
+                if op > 0:
+                    movers.append((abs(ltp - op) / op, s))
+            movers.sort(reverse=True)
+            if q_src == "live":
                 top_to_sync = [s for mv, s in movers if mv >= 0.015][:45]
                 sem = asyncio.Semaphore(8)
 
@@ -78,6 +77,13 @@ class MarketScanner:
                             pass
 
                 await asyncio.gather(*(_sync_c5(s) for s in top_to_sync))
+            else:
+                top_to_sync = [s for mv, s in movers if mv >= 0.015][:18]
+                for s in top_to_sync:
+                    try:
+                        await dhan_client.get_candles(s, "5m", 80)
+                    except Exception:
+                        break
 
         breadth = compute_market_breadth(quotes_map, source=q_src)
         wl_items = db.get_daily_watchlist()
@@ -218,6 +224,8 @@ class MarketScanner:
         srcs = (src_1d, src_1h, src_15m, src_5m)
         if "live" in srcs:
             source = "live"
+        elif "live_angel" in srcs:
+            source = "live_angel"
         elif "cached" in srcs:
             source = "cached"
         else:
