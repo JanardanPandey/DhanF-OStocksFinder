@@ -184,6 +184,162 @@ def _load_day_and_50d_baselines(
     return df, base_map, active_date, avail_dates, max_ts
 
 
+def _load_pdf_scanner_extras(active_date: str, day_start: int) -> tuple[dict[str, float], dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
+    """Load prev_close, multi-day range consolidation boxes, OI spurt %, and NIFTY 50 quote for active_date."""
+    prev_close_map: dict[str, float] = {}
+    range_map: dict[str, dict[str, Any]] = {}
+    oi_spurt_map: dict[str, dict[str, Any]] = {}
+    nifty_info: dict[str, Any] = {"ltp": 0.0, "prev_close": 0.0, "change_pct": 0.0, "direction": "NEUTRAL", "time": ""}
+
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        # 1) Last 35 calendar days of 1D-equivalent bars from 5m (or 1D) before active_date
+        lookback_start = day_start - 35 * 86400
+        hist_rows = conn.execute(
+            """
+            SELECT symbol, date(ts, 'unixepoch', '+5 hours', '+30 minutes') AS d,
+                   MIN(low) AS lo, MAX(high) AS hi, SUM(volume) AS vol,
+                   MIN(ts) AS min_ts, MAX(ts) AS max_ts
+            FROM candles
+            WHERE timeframe='5m' AND ts >= ? AND ts < ?
+            GROUP BY symbol, d
+            ORDER BY symbol, d DESC
+            """,
+            (lookback_start, day_start),
+        ).fetchall()
+
+        # Also fetch daily open/close for volume bias & prev_close
+        oc_rows = conn.execute(
+            """
+            SELECT c.symbol, date(c.ts, 'unixepoch', '+5 hours', '+30 minutes') AS d,
+                   c.ts, c.open, c.close
+            FROM candles c
+            WHERE c.timeframe='5m' AND c.ts >= ? AND c.ts < ?
+            ORDER BY c.symbol, c.ts
+            """,
+            (day_start - 10 * 86400, day_start),
+        ).fetchall()
+        day_oc: dict[tuple[str, str], list[float]] = {}
+        for r in oc_rows:
+            k = (str(r["symbol"]), str(r["d"]))
+            if k not in day_oc:
+                day_oc[k] = [float(r["open"]), float(r["close"])]
+            else:
+                day_oc[k][1] = float(r["close"])
+
+        by_sym: dict[str, list[dict[str, Any]]] = {}
+        for r in hist_rows:
+            sym = str(r["symbol"])
+            d_str = str(r["d"])
+            oc = day_oc.get((sym, d_str))
+            by_sym.setdefault(sym, []).append({
+                "d": d_str,
+                "lo": float(r["lo"]),
+                "hi": float(r["hi"]),
+                "vol": float(r["vol"] or 0.0),
+                "open": oc[0] if oc else float(r["lo"]),
+                "close": oc[1] if oc else float(r["hi"]),
+            })
+
+        for sym, days in by_sym.items():
+            if not days:
+                continue
+            prev_close_map[sym] = days[0]["close"]
+            # Walk backwards from D-1 to build tight multi-day Range Consolidation box (<= 8.5% span)
+            r_lo = days[0]["lo"]
+            r_hi = days[0]["hi"]
+            end_d = days[0]["d"]
+            start_d = days[0]["d"]
+            dur = 1
+            bull_vol = days[0]["vol"] if days[0]["close"] >= days[0]["open"] else 0.0
+            bear_vol = days[0]["vol"] if days[0]["close"] < days[0]["open"] else 0.0
+            for item in days[1:20]:
+                n_lo = min(r_lo, item["lo"])
+                n_hi = max(r_hi, item["hi"])
+                if n_lo > 0 and ((n_hi - n_lo) / n_lo) <= 0.085:
+                    r_lo, r_hi = n_lo, n_hi
+                    start_d = item["d"]
+                    dur += 1
+                    if item["close"] >= item["open"]:
+                        bull_vol += item["vol"]
+                    else:
+                        bear_vol += item["vol"]
+                else:
+                    break
+            rng_pct = round(((r_hi - r_lo) / max(0.01, r_lo)) * 100.0, 2)
+            try:
+                p_start = datetime.date.fromisoformat(start_d).strftime("%d-%b")
+                p_end = datetime.date.fromisoformat(end_d).strftime("%d-%b")
+                period_str = f"{p_start} to {p_end}"
+            except Exception:
+                period_str = f"{start_d} to {end_d}"
+            tot_v = bull_vol + bear_vol
+            v_bias = "Neutral"
+            if tot_v > 0:
+                if bull_vol >= bear_vol * 1.25:
+                    v_bias = "Bullish"
+                elif bear_vol >= bull_vol * 1.25:
+                    v_bias = "Bearish"
+            range_map[sym] = {
+                "duration_days": dur,
+                "range_low": round(r_lo, 2),
+                "range_high": round(r_hi, 2),
+                "range_pct": rng_pct,
+                "period": period_str,
+                "volume_bias": v_bias,
+            }
+
+        # 2) OI Spurt from futures_5m_oi (first vs latest bar on active_date)
+        try:
+            oi_rows = conn.execute(
+                """
+                SELECT symbol, ts, fut_oi
+                FROM futures_5m_oi
+                WHERE ts >= ? AND ts < ? AND fut_oi > 0
+                ORDER BY symbol, ts
+                """,
+                (day_start, day_start + 86400),
+            ).fetchall()
+            oi_by_sym: dict[str, list[float]] = {}
+            for r in oi_rows:
+                oi_by_sym.setdefault(str(r["symbol"]), []).append(float(r["fut_oi"]))
+            for sym, vals in oi_by_sym.items():
+                if len(vals) >= 2 and vals[0] > 0:
+                    chg = vals[-1] - vals[0]
+                    pct = round((chg / vals[0]) * 100.0, 2)
+                    oi_spurt_map[sym] = {"oi_spurt_pct": pct, "oi_spurt_chg": int(round(chg))}
+        except Exception:
+            pass
+
+        # 3) NIFTY 50 latest 5m bar on active_date
+        nif_rows = conn.execute(
+            """
+            SELECT ts, close FROM candles
+            WHERE symbol IN ('NIFTY50', 'NIFTY 50') AND timeframe='5m' AND ts >= ? AND ts < ?
+            ORDER BY ts DESC LIMIT 1
+            """,
+            (day_start, day_start + 86400),
+        ).fetchall()
+        if nif_rows:
+            n_ltp = float(nif_rows[0]["close"])
+            n_prev = prev_close_map.get("NIFTY50") or prev_close_map.get("NIFTY 50") or n_ltp
+            n_chg = round(((n_ltp - n_prev) / max(0.01, n_prev)) * 100.0, 2)
+            tz_ist = _ist_tz()
+            n_tm = datetime.datetime.fromtimestamp(int(nif_rows[0]["ts"]), tz_ist).strftime("%d-%b-%Y %H:%M:%S")
+            nifty_info = {
+                "ltp": round(n_ltp, 2),
+                "prev_close": round(n_prev, 2),
+                "change_pct": n_chg,
+                "direction": "Bullish" if n_chg >= 0 else "Bearish",
+                "time": n_tm,
+            }
+    finally:
+        conn.close()
+
+    return prev_close_map, range_map, oi_spurt_map, nifty_info
+
+
 def _eval_intraday_outcome(
     g: pd.DataFrame,
     entry_idx: int,
@@ -367,18 +523,20 @@ def scan_tradefinder_rfactor(
     if not force_recompute:
         from app.database import db
         db_c = db.get_radar_cache(f"tradefinder:{trade_date or '__latest__'}:{top_n}")
-        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("trade_date"):
+        if db_c and isinstance(db_c.get("payload"), dict) and db_c["payload"].get("trade_date") and "top_gainers" in db_c["payload"]:
             return db_c["payload"]
 
     day_df, _, active_date, avail_dates, max_ts = _load_day_and_50d_baselines(trade_date)
     today_str = datetime.datetime.now(_ist_tz()).strftime("%Y-%m-%d")
     if day_df.empty or not active_date:
-        return {"trade_date": active_date, "today_date": today_str, "available_dates": avail_dates, "setups": [], "summary": {}}
+        return {"trade_date": active_date, "today_date": today_str, "available_dates": avail_dates, "setups": [], "top_gainers": [], "top_losers": [], "summary": {}}
 
-    cache_key = ("tf_aakash_v3", active_date, top_n, max_ts)
+    cache_key = ("tf_aakash_v4", active_date, top_n, max_ts)
     if not force_recompute and cache_key in _RESULT_CACHE:
         return _RESULT_CACHE[cache_key]
 
+    day_start, _ = _day_bounds_ist(active_date)
+    prev_close_map, range_map, oi_spurt_map, nifty_info = _load_pdf_scanner_extras(active_date, day_start)
     pdhl_map, tm_map = _load_20d_time_matched_and_pdhl(active_date)
 
     bull_cnt, bear_cnt = 0, 0
@@ -586,6 +744,150 @@ def scan_tradefinder_rfactor(
     breakout_beacon = filter_oi_conflicts(breakout_beacon, active_date)
     intraday_boost = filter_oi_conflicts(intraday_boost, active_date)
 
+    sector_badge_map: dict[str, dict[str, Any]] = {}
+    for sec, st in sector_stats.items():
+        cnt = max(1, st["cnt"])
+        b_pct = round(st["bull"] / cnt * 100.0, 1)
+        avg_mv = st["move_sum"] / cnt
+        is_bull_s = avg_mv >= 0
+        dir_lbl = "Bullish" if is_bull_s else "Bearish"
+        sector_badge_map[sec] = {
+            "label": f"NIFTY {sec} • {dir_lbl} ({b_pct if is_bull_s else round(100.0 - b_pct, 1)}%)",
+            "is_bull": is_bull_s,
+            "bull_pct": b_pct,
+        }
+
+    # Build PDF-style Top-14 Gainers & Top-14 Losers cards fused with TradeFinder R-Factor & Range Consolidation
+    tf_by_sym = {x["symbol"]: x for x in all_tf}
+    gainer_pool: list[dict[str, Any]] = []
+    loser_pool: list[dict[str, Any]] = []
+    early_gainer_ranks: list[tuple[str, float]] = []
+    early_loser_ranks: list[tuple[str, float]] = []
+
+    for sym, g in sym_groups.items():
+        if sym in ("NIFTY50", "NIFTY 50"):
+            continue
+        o0 = float(g.iloc[0]["open"])
+        c_last = float(g.iloc[-1]["close"])
+        hi_day = float(g["high"].max())
+        lo_day = float(g["low"].min())
+        cum_vol = float(g["cum_vol"].iloc[-1])
+        prev_c = float(prev_close_map.get(sym) or o0)
+        chg_pct = round(((c_last - prev_c) / max(0.01, prev_c)) * 100.0, 2)
+        intra_pct = round(((c_last - o0) / max(0.01, o0)) * 100.0, 2)
+        turnover_cr = round((cum_vol * c_last) / 1e7, 2)
+
+        # Early rank (at bar ~3 i.e. 09:30 or 3 bars prior) for rank delta (#4 -> #2 / NEW)
+        early_idx = min(3, max(0, len(g) - 4))
+        c_early = float(g.iloc[early_idx]["close"])
+        early_chg = ((c_early - prev_c) / max(0.01, prev_c)) * 100.0
+        if early_chg >= 0:
+            early_gainer_ranks.append((sym, early_chg))
+        else:
+            early_loser_ranks.append((sym, early_chg))
+
+        # Pause Candle detection in 09:15 - 10:30 window (bars 1..15)
+        pause_time = None
+        win_end = min(len(g), 16)
+        for bi in range(1, win_end):
+            b_cur = g.iloc[bi]
+            b_prv = g.iloc[bi - 1]
+            cur_r = float(b_cur["high"]) - float(b_cur["low"])
+            prv_r = float(b_prv["high"]) - float(b_prv["low"])
+            is_inside = float(b_cur["high"]) <= float(b_prv["high"]) * 1.0005 and float(b_cur["low"]) >= float(b_prv["low"]) * 0.9995
+            is_tight = prv_r > 0 and cur_r <= 0.60 * prv_r
+            if is_inside or is_tight:
+                pause_time = str(b_cur["hhmm"])
+                break
+
+        rng_info = range_map.get(sym) or {
+            "duration_days": 1,
+            "range_low": round(lo_day, 2),
+            "range_high": round(hi_day, 2),
+            "range_pct": round(((hi_day - lo_day) / max(0.01, lo_day)) * 100.0, 2),
+            "period": active_date,
+            "volume_bias": "Neutral",
+        }
+        r_status = "BREAKOUT" if (c_last > rng_info["range_high"] or c_last < rng_info["range_low"]) else "IN RANGE"
+
+        oi_info = oi_spurt_map.get(sym) or {"oi_spurt_pct": 0.0, "oi_spurt_chg": 0}
+        sec = _SECTOR_MAP.get(sym, "OTHERS")
+        sec_b = sector_badge_map.get(sec) or {"label": f"NIFTY {sec}", "is_bull": True}
+        tf_match = tf_by_sym.get(sym)
+        last_idx = len(g) - 1
+        av, ar = tm_map.get((sym, last_idx), (1.0, 1.0))
+        rel_v = round(cum_vol / max(1.0, av), 1)
+        stair = round(abs(c_last - o0) / max(0.1, hi_day - lo_day), 2)
+        rf_val = round(rel_v * (float(g["cum_rng_pct"].iloc[-1]) / max(0.25, ar)) * stair, 2)
+
+        card = {
+            "symbol": sym,
+            "sector": sec,
+            "sector_badge": sec_b["label"],
+            "sector_bull": sec_b["is_bull"],
+            "ltp": round(c_last, 2),
+            "open": round(o0, 2),
+            "high": round(hi_day, 2),
+            "low": round(lo_day, 2),
+            "prev_close": round(prev_c, 2),
+            "change_pct": chg_pct,
+            "intraday_pct": intra_pct,
+            "volume": int(cum_vol),
+            "turnover_cr": turnover_cr,
+            "has_pause": pause_time is not None,
+            "pause_time": pause_time,
+            "oi_spurt_pct": oi_info["oi_spurt_pct"],
+            "oi_spurt_chg": oi_info["oi_spurt_chg"],
+            "range_status": r_status,
+            "duration_days": rng_info["duration_days"],
+            "range_low": rng_info["range_low"],
+            "range_high": rng_info["range_high"],
+            "range_pct": rng_info["range_pct"],
+            "period": rng_info["period"],
+            "volume_bias": rng_info["volume_bias"],
+            "r_factor": tf_match["r_factor"] if tf_match else rf_val,
+            "rvol": tf_match["rvol"] if tf_match else rel_v,
+            "tf_confirmed": tf_match is not None,
+            "tf_signal": tf_match["signal_type"] if tf_match else None,
+            "tf_outcome": tf_match.get("outcome_label") if tf_match else None,
+        }
+        if chg_pct >= 0:
+            gainer_pool.append(card)
+        else:
+            loser_pool.append(card)
+
+    early_gainer_ranks.sort(key=lambda x: x[1], reverse=True)
+    early_loser_ranks.sort(key=lambda x: x[1])
+    eg_rank_map = {s: idx for idx, (s, _) in enumerate(early_gainer_ranks[:14], 1)}
+    el_rank_map = {s: idx for idx, (s, _) in enumerate(early_loser_ranks[:14], 1)}
+
+    gainer_pool.sort(key=lambda x: x["change_pct"], reverse=True)
+    loser_pool.sort(key=lambda x: x["change_pct"])
+
+    top_gainers = gainer_pool[:14]
+    for idx, c in enumerate(top_gainers, 1):
+        c["rank"] = idx
+        pr = eg_rank_map.get(c["symbol"])
+        c["prev_rank"] = pr
+        c["is_new"] = pr is None
+
+    top_losers = loser_pool[:14]
+    for idx, c in enumerate(top_losers, 1):
+        c["rank"] = idx
+        pr = el_rank_map.get(c["symbol"])
+        c["prev_rank"] = pr
+        c["is_new"] = pr is None
+
+    tot_adv_dec = max(1, bull_cnt + bear_cnt)
+    nifty_signal = {
+        **nifty_info,
+        "advances": bull_cnt,
+        "declines": bear_cnt,
+        "unchanged": max(0, len(sym_groups) - bull_cnt - bear_cnt),
+        "bull_pct": round((bull_cnt / tot_adv_dec) * 100.0, 1),
+        "bear_pct": round((bear_cnt / tot_adv_dec) * 100.0, 1),
+    }
+
     res = {
         "trade_date": active_date,
         "today_date": today_str,
@@ -594,6 +896,9 @@ def scan_tradefinder_rfactor(
         "all_setups": all_tf,
         "bullish_top": bullish_top,
         "bearish_top": bearish_top,
+        "top_gainers": top_gainers,
+        "top_losers": top_losers,
+        "nifty_signal": nifty_signal,
         "sector_scope": sector_scope,
         "bullish_sectors": bullish_sectors,
         "bearish_sectors": bearish_sectors,

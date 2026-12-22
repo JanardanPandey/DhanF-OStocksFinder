@@ -1805,9 +1805,164 @@
       if (kpiAvg) kpiAvg.textContent = Number(sum.avg_rfactor || 0).toFixed(2);
       const kpiSc = document.getElementById('tf-kpi-scanned');
       if (kpiSc) kpiSc.textContent = sum.total_scanned || 0;
+
+      state.tfLastData = data;
+      _renderTfFusionScanner(data);
     } catch (err) {
       toast(err.message);
     }
+  }
+
+  function _fmtVol(v) {
+    const n = Number(v || 0);
+    if (n >= 1e5) return `${(n / 1e5).toFixed(2)} L`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(2)} K`;
+    return String(Math.round(n));
+  }
+
+  function _renderTfFusionScanner(data) {
+    const nif = data.nifty_signal || {};
+    const banner = document.getElementById('tf-nifty-banner');
+    if (banner) {
+      const isBull = (nif.direction || 'NEUTRAL') === 'Bullish';
+      const bullPct = Number(nif.bull_pct || 50).toFixed(1);
+      const bearPct = Number(nif.bear_pct || 50).toFixed(1);
+      const domBear = Number(bearPct) > Number(bullPct);
+      banner.innerHTML = `
+        <div class="tf-nifty-badge ${isBull ? 'bull' : 'bear'}">
+          <div>NIFTY 50 SIGNAL</div>
+          <div style="font-size:0.95rem;margin-top:2px;">${escapeHtml(nif.direction || 'NEUTRAL')}</div>
+        </div>
+        <div>
+          <div style="display:flex;align-items:baseline;gap:0.6rem;flex-wrap:wrap;">
+            <strong>NIFTY 50</strong>
+            <span style="font-weight:800;font-size:1rem;">${Number(nif.ltp || 0).toFixed(2)}</span>
+            <span style="font-weight:700;color:${Number(nif.change_pct || 0) >= 0 ? 'var(--bull-text)' : 'var(--bear-text)'};">(${Number(nif.change_pct || 0) >= 0 ? '+' : ''}${Number(nif.change_pct || 0).toFixed(2)}%)</span>
+            <span class="muted" style="font-size:0.72rem;">${escapeHtml(nif.time || data.trade_date || '')}</span>
+          </div>
+          <div class="tf-ad-pills">
+            <span style="color:var(--bull-text);">▲ ${nif.advances || 0} Advances</span>
+            <span style="color:var(--bear-text);">▼ ${nif.declines || 0} Declines</span>
+            <span class="muted">— ${nif.unchanged || 0} Unchanged</span>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.75rem;">
+          <div style="text-align:center;padding:0.4rem 0.7rem;border-radius:999px;border:3px solid ${domBear ? 'var(--bear)' : 'var(--bull)'};font-weight:800;font-size:0.78rem;">
+            <div>${domBear ? bearPct : bullPct}%</div>
+            <div style="font-size:0.62rem;color:${domBear ? 'var(--bear-text)' : 'var(--bull-text)'};">${domBear ? 'BEARISH' : 'BULLISH'}</div>
+          </div>
+          <div style="font-size:0.72rem;line-height:1.5;">
+            <div style="color:var(--bull-text);font-weight:700;">● Bullish: ${bullPct}%</div>
+            <div style="color:var(--bear-text);font-weight:700;">● Bearish: ${bearPct}%</div>
+          </div>
+        </div>
+      `;
+    }
+
+    const activeFilter = state.tfCardFilter || 'ALL';
+    const filterFn = (c) => {
+      if (activeFilter === 'IN_RANGE') return c.range_status === 'IN RANGE';
+      if (activeFilter === 'BREAKOUT') return c.range_status === 'BREAKOUT';
+      if (activeFilter === 'PAUSE') return Boolean(c.has_pause);
+      if (activeFilter === 'OI_SPURT') return Math.abs(Number(c.oi_spurt_pct || 0)) > 0;
+      if (activeFilter === 'TF_CONFIRMED') return Boolean(c.tf_confirmed);
+      return true;
+    };
+
+    const gainers = (data.top_gainers || []).filter(filterFn);
+    const losers = (data.top_losers || []).filter(filterFn);
+
+    const gCnt = document.getElementById('tf-gainers-count');
+    if (gCnt) gCnt.textContent = gainers.length;
+    const lCnt = document.getElementById('tf-losers-count');
+    if (lCnt) lCnt.textContent = losers.length;
+
+    const renderCard = (c, isGainer) => {
+      const rankDelta = c.is_new
+        ? `<span class="tf-pill tf-pill-new">NEW</span>`
+        : (c.prev_rank && c.prev_rank !== c.rank
+          ? `<span class="tf-pill tf-pill-rank">#${c.prev_rank} → #${c.rank} ${c.prev_rank > c.rank ? '▲' : '▼'}</span>`
+          : '');
+      const pausePill = c.has_pause
+        ? `<span class="tf-pill tf-pill-pause">Pause Candle @ ${escapeHtml(c.pause_time)}</span>`
+        : `<span class="tf-pill tf-pill-nopause">No Pause (09:15–10:30)</span>`;
+      const oiPct = Number(c.oi_spurt_pct || 0);
+      const oiChg = Number(c.oi_spurt_chg || 0);
+      const oiPill = `<span class="tf-pill tf-pill-oi">OI Spurt: ${oiPct >= 0 && oiPct !== 0 ? '+' : ''}${oiPct}% (${oiChg})</span>`;
+      const secPill = `<span class="tf-pill ${c.sector_bull ? 'tf-pill-sec-bull' : 'tf-pill-sec-bear'}">${escapeHtml(c.sector_badge || c.sector)}</span>`;
+      const tfPill = c.tf_confirmed
+        ? `<span class="tf-pill tf-pill-tf">⚡ TF ${escapeHtml(c.tf_signal || 'CONF')} · R ${c.r_factor}</span>`
+        : `<span class="tf-pill tf-pill-nopause">R-Fac ${c.r_factor} · RVOL ${c.rvol}x</span>`;
+
+      const chgCol = isGainer ? 'var(--bull-text)' : 'var(--bear-text)';
+      const intraCol = Number(c.intraday_pct || 0) >= 0 ? 'var(--bull-text)' : 'var(--bear-text)';
+      const rngCls = c.range_status === 'BREAKOUT' ? 'breakout' : 'in-range';
+      const vbCol = c.volume_bias === 'Bullish' ? 'var(--bull-text)' : (c.volume_bias === 'Bearish' ? 'var(--bear-text)' : 'var(--muted)');
+
+      return `
+        <div class="tf-stock-card ${c.tf_confirmed ? 'tf-confirmed' : ''}">
+          <div class="tf-card-top">
+            <div class="tf-card-title">
+              <span class="tf-rank-num">#${c.rank}</span>
+              <span class="tf-sym-name">${escapeHtml(c.symbol)}</span>
+              ${rankDelta}
+            </div>
+            <div style="text-align:right;">
+              <div style="font-weight:800;font-size:0.9rem;color:${chgCol};">${c.change_pct >= 0 ? '+' : ''}${Number(c.change_pct).toFixed(2)}%</div>
+              <div style="font-size:0.68rem;font-weight:700;color:${intraCol};">${c.intraday_pct >= 0 ? '▲' : '▼'} ${Number(c.intraday_pct).toFixed(2)}%</div>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.35rem;">
+            ${pausePill}
+            ${oiPill}
+            ${secPill}
+            ${tfPill}
+          </div>
+          <div class="tf-metrics-grid">
+            <div><div class="tf-metric-lbl">LTP</div><div class="tf-metric-val">${Number(c.ltp).toFixed(2)}</div></div>
+            <div><div class="tf-metric-lbl">OPEN</div><div class="tf-metric-val">${Number(c.open).toFixed(2)}</div></div>
+            <div><div class="tf-metric-lbl">HIGH / LOW</div><div class="tf-metric-val">${Number(c.high).toFixed(2)} / ${Number(c.low).toFixed(2)}</div></div>
+            <div><div class="tf-metric-lbl">PREV CLOSE</div><div class="tf-metric-val">${Number(c.prev_close).toFixed(2)}</div></div>
+            <div><div class="tf-metric-lbl">VOLUME</div><div class="tf-metric-val">${_fmtVol(c.volume)}</div></div>
+            <div><div class="tf-metric-lbl">TURNOVER</div><div class="tf-metric-val">${Number(c.turnover_cr).toFixed(2)} Cr</div></div>
+          </div>
+          <div class="tf-range-box">
+            <div class="tf-range-head">
+              <span>Range Consolidation</span>
+              <span class="tf-range-badge ${rngCls}">${escapeHtml(c.range_status)}</span>
+            </div>
+            <div class="tf-range-row"><span>Duration</span><strong>${c.duration_days} days</strong></div>
+            <div class="tf-range-row"><span>Range</span><strong>${c.range_low} - ${c.range_high}</strong></div>
+            <div class="tf-range-row"><span>Range %</span><strong>${Number(c.range_pct).toFixed(2)}%</strong></div>
+            <div class="tf-range-row"><span>Period</span><strong>${escapeHtml(c.period)}</strong></div>
+            <div class="tf-range-row"><span>Volume Bias</span><strong style="color:${vbCol};">${escapeHtml(c.volume_bias)}</strong></div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="btn btn-sm btn-ghost tf-open-chart-btn" data-sym="${escapeHtml(c.symbol)}">📈 Open Chart</button>
+          </div>
+        </div>
+      `;
+    };
+
+    const gGrid = document.getElementById('tf-gainers-grid');
+    if (gGrid) {
+      gGrid.innerHTML = gainers.length
+        ? gainers.map((c) => renderCard(c, true)).join('')
+        : '<div class="muted">No matching gainers for this filter.</div>';
+    }
+    const lGrid = document.getElementById('tf-losers-grid');
+    if (lGrid) {
+      lGrid.innerHTML = losers.length
+        ? losers.map((c) => renderCard(c, false)).join('')
+        : '<div class="muted">No matching losers for this filter.</div>';
+    }
+
+    document.querySelectorAll('.tf-open-chart-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sym = btn.getAttribute('data-sym');
+        if (sym) openChart(sym, '5m');
+      });
+    });
   }
 
   function _buildSparklineSvg(pts, isBull) {
@@ -3341,6 +3496,14 @@
       state.userSelectedTfDate = e.target.value;
       loadTradeFinderRadar(e.target.value).catch((err) => toast(err.message));
       loadSectorPulseRadar(e.target.value).catch((err) => toast(err.message));
+    });
+    document.querySelectorAll('#tf-filter-bar .tf-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#tf-filter-bar .tf-filter-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.tfCardFilter = btn.getAttribute('data-tf-filter') || 'ALL';
+        if (state.tfLastData) _renderTfFusionScanner(state.tfLastData);
+      });
     });
     document.getElementById('btn-refresh-tf')?.addEventListener('click', async () => {
       const btn = document.getElementById('btn-refresh-tf');

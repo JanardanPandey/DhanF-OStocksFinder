@@ -1,23 +1,24 @@
 :root,
 html[data-theme="light-grey-blue"] {
   color-scheme: light;
-  --bg: #eef2f6;
+  --bg: #f1f5f9;
   --surface: #ffffff;
-  --surface-2: #e2e8f0;
-  --border: #cbd5e1;
-  --text: #020617;
-  --muted: #1e293b;
-  --accent: #1d4ed8;
-  --accent-hover: #1e40af;
-  --bull: #047857;
-  --bear: #b91c1c;
-  --warn: #b45309;
-  --warn-text: #78350f;
-  --bull-text: #065f46;
-  --bear-text: #991b1b;
-  --info-text: #1e40af;
-  --purple-text: #5b21b6;
-  --radius: 10px;
+  --surface-2: #f8fafc;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --bull: #10b981;
+  --bear: #ef4444;
+  --warn: #f59e0b;
+  --warn-text: #b45309;
+  --bull-text: #059669;
+  --bear-text: #dc2626;
+  --info-text: #1d4ed8;
+  --purple-text: #6d28d9;
+  --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --radius: 12px;
 }
 
 html[data-theme="emerald-gold"] {
@@ -2190,4 +2191,186 @@ dialog.sp-side-drawer::backdrop {
 }
 .sp-top5-wrap {
   overflow-x: auto;
+}
+
+/* ===== PDF Scanner + TradeFinder Fusion Styles ===== */
+.card, .stat-card {
+  box-shadow: var(--card-shadow, 0 1px 3px rgba(15, 23, 42, 0.05));
+}
+.tf-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.tf-filter-btn {
+  padding: 0.34rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.tf-filter-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+.tf-nifty-banner {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow, none);
+}
+.tf-nifty-badge {
+  padding: 0.48rem 0.85rem;
+  border-radius: 8px;
+  font-weight: 800;
+  font-size: 0.76rem;
+  text-align: center;
+  line-height: 1.25;
+}
+.tf-nifty-badge.bull { background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; }
+.tf-nifty-badge.bear { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+.tf-ad-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  margin-top: 0.25rem;
+}
+.tf-gl-section {
+  margin-top: 1rem;
+}
+.tf-gl-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.tf-gl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+  gap: 0.75rem;
+}
+.tf-stock-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  box-shadow: var(--card-shadow, 0 1px 2px rgba(15, 23, 42, 0.04));
+}
+.tf-stock-card.tf-confirmed {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.16);
+}
+.tf-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.tf-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.tf-rank-num {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.tf-sym-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--text);
+  user-select: text;
+}
+.tf-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.46rem;
+  border-radius: 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.tf-pill-rank { background: #fef3c7; color: #b45309; }
+.tf-pill-new { background: #dbeafe; color: #1d4ed8; }
+.tf-pill-pause { background: #fef3c7; color: #92400e; }
+.tf-pill-nopause { background: var(--surface-2); color: var(--muted); }
+.tf-pill-oi { background: #ede9fe; color: #6d28d9; }
+.tf-pill-sec-bull { background: #ecfdf5; color: #059669; }
+.tf-pill-sec-bear { background: #fef2f2; color: #dc2626; }
+.tf-pill-tf { background: #dbeafe; color: #1d4ed8; }
+.tf-metrics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.74rem;
+  border-top: 1px dashed var(--border);
+  padding-top: 0.45rem;
+}
+.tf-metric-lbl {
+  font-size: 0.64rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.tf-metric-val {
+  font-weight: 700;
+  color: var(--text);
+}
+.tf-range-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.72rem;
+}
+.tf-range-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+  margin-bottom: 0.3rem;
+}
+.tf-range-badge {
+  padding: 0.12rem 0.42rem;
+  border-radius: 5px;
+  font-size: 0.65rem;
+  font-weight: 800;
+}
+.tf-range-badge.in-range { background: #dbeafe; color: #1d4ed8; }
+.tf-range-badge.breakout { background: #d1fae5; color: #047857; }
+.tf-range-row {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.tf-range-row strong {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .tf-nifty-banner { grid-template-columns: 1fr; }
 }
