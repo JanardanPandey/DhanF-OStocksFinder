@@ -175,17 +175,20 @@ async def _radar_prewarm_loop() -> None:
             today_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).date().isoformat()
             d = today_ist if today_ist in avail else (avail[0] if avail else today_ist)
 
-            missing_any = any(
-                await asyncio.to_thread(db.get_radar_cache, k) is None
-                for k in (
-                    "smart_money:__latest__",
-                    "coil_radar:__latest__",
-                    "tradefinder:__latest__:10",
-                    "sector_pulse:__latest__",
-                    "liquidity:__latest__",
-                    f"ai_sniper:{d}",
+            cache_checks = await asyncio.gather(
+                *(
+                    asyncio.to_thread(db.get_radar_cache, k)
+                    for k in (
+                        "smart_money:__latest__",
+                        "coil_radar:__latest__",
+                        "tradefinder:__latest__:10",
+                        "sector_pulse:__latest__",
+                        "liquidity:__latest__",
+                        f"ai_sniper:{d}",
+                    )
                 )
             )
+            missing_any = any(c is None for c in cache_checks)
 
             if max_ts > last_worker_ts or missing_any:
                 await asyncio.to_thread(_get_trading_dates_desc, 30, True)
