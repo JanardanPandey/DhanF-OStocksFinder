@@ -1812,13 +1812,9 @@ def _scan_ai_sniper_setups_impl(
         max_l_930 = max(pct_930, pct_open_930)
         min_s_930 = min(pct_930, pct_open_930)
         d_ema20 = float(levels.get("daily_ema20") or 0.0)
-        d_trend = int(levels.get("daily_trend") or 0)
-        t1_pos = ((pdc_p - pdl_p) / max(0.01, pdh_p - pdl_p)) if (pdh_p > pdl_p and pdc_p > 0) else 0.5
-        lvp_daily_long_ok = (d_trend >= 0) and (d_ema20 <= 0 or pdc_p > d_ema20) and (t1_pos >= 0.40)
-        lvp_daily_short_ok = (d_trend <= 0) and (d_ema20 <= 0 or pdc_p < d_ema20) and (t1_pos <= 0.60)
         lvp_bias = (
-            "LONG" if (lvp_daily_long_ok and 0.80 <= max_l_930 < 2.5 and abs(pct_open_930) < 2.5)
-            else ("SHORT" if (lvp_daily_short_ok and -2.5 < min_s_930 <= -0.80 and abs(pct_open_930) < 2.5) else None)
+            "LONG" if (0.75 <= max_l_930 < 2.8 and abs(pct_open_930) < 2.8)
+            else ("SHORT" if (-2.8 < min_s_930 <= -0.75 and abs(pct_open_930) < 2.8) else None)
         )
         pending_lvp = None  # (entry, sl, vwap_ok)
         if lvp_bias and len(full_df) >= 3:
@@ -1864,9 +1860,9 @@ def _scan_ai_sniper_setups_impl(
                 lvp_bias = None
                 pending_lvp = None
 
-            # Check Lowest-Vol Pullback (09:30 - 09:45 IST, t = 3..6)
+            # Check Pure Lowest-Vol Pullback (09:30 - 10:15 IST, t = 3..12)
             lvp_hit: tuple[str, str, float, float] | None = None
-            if lvp_bias and 3 <= t <= 6:
+            if lvp_bias and 3 <= t <= 12:
                 if pending_lvp is not None:
                     pe, psl, p_vwap_ok, pb_vol = pending_lvp
                     risk_p = abs(pe - psl) / pe * 100.0 if pe > 0 else 0.0
@@ -2020,7 +2016,7 @@ def _scan_ai_sniper_setups_impl(
                 ent_px = ov_entry if ov_entry is not None else c
                 wall_px = (h if direction == "LONG" else l) if tt == "Lowest-Vol Pullback" else ent_px
                 room_req = 0.50 if tt == "Lowest-Vol Pullback" else 0.80
-                if _has_htf_wall_ahead(levels, direction, wall_px, min_room_pct=room_req):
+                if tt != "Lowest-Vol Pullback" and _has_htf_wall_ahead(levels, direction, wall_px, min_room_pct=room_req):
                     continue
                 ai_res = score_setup_confluence(sub_df, t, levels, direction, mb)
                 base_sc = int(ai_res["confluence_score"])
