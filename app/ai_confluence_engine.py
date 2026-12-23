@@ -1043,31 +1043,9 @@ def score_setup_confluence(
     has_hold_vol = (rf_val >= 1.25) or (float(feats.get("rvol_10", 1.0)) >= 1.50)
 
     if direction == "LONG":
-        top_l, bot_l = max(std_p, cam_r2), min(std_p, cam_r2)
-        # 1. Pivot Launchpad (Tight P <-> Cam R2 <= 0.25% + Room to Cam R4 >= 0.70%)
-        if std_p > 0 and cam_r2 > 0 and gap_pr2 <= 0.25 and room_r2_r4 >= 0.70 and float(vwap_series_so_far.min()) <= bot_l * 1.001 and prev_vwap <= top_l < curr_vwap and bar_c >= top_l and bar_c > bar_o:
-            if has_fresh_headroom_long and float(feats.get("upper_wick_pct", 0.0)) < 0.38:
-                pivot_cross_bonus = 10
-                std_pivot_tag = f"Pivot Launchpad P↔R2 ({gap_pr2:.2f}% | Room {room_r2_r4:.2f}%)"
-        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot R2 / Cam R2
-        elif std_p > 0 and vwap_touched_p_from_below and ((std_r2 > 0 and prev_vwap <= std_r2 < curr_vwap and bar_c >= std_r2) or (cam_r2 > 0 and prev_vwap <= cam_r2 < curr_vwap and bar_c >= cam_r2)) and bar_c > bar_o:
-            if has_fresh_headroom_long:
-                pivot_cross_bonus = 10
-                lvl_px = cam_r2 if (cam_r2 > 0 and prev_vwap <= cam_r2 < curr_vwap) else std_r2
-                std_pivot_tag = f"Pivot P->R2 (₹{lvl_px:,.1f})"
+        pass
     elif direction == "SHORT":
-        top_s, bot_s = max(std_p, cam_s2), min(std_p, cam_s2)
-        # 1. Pivot Launchpad (Tight P <-> Cam S2 <= 0.25% + Room to Cam S4 >= 0.70%)
-        if std_p > 0 and cam_s2 > 0 and gap_ps2 <= 0.25 and room_s2_s4 >= 0.70 and float(vwap_series_so_far.max()) >= top_s * 0.999 and prev_vwap >= bot_s > curr_vwap and bar_c <= bot_s and bar_c < bar_o:
-            if has_fresh_headroom_short and float(feats.get("lower_wick_pct", 0.0)) < 0.38:
-                pivot_cross_bonus = 10
-                std_pivot_tag = f"Pivot Launchpad P↔S2 ({gap_ps2:.2f}% | Room {room_s2_s4:.2f}%)"
-        # 2. Magic Sequence: VWAP touched/came from Pivot P and now crosses Standard Pivot S2 / Cam S2
-        elif std_p > 0 and vwap_touched_p_from_above and ((std_s2 > 0 and prev_vwap >= std_s2 > curr_vwap and bar_c <= std_s2) or (cam_s2 > 0 and prev_vwap >= cam_s2 > curr_vwap and bar_c <= cam_s2)) and bar_c < bar_o:
-            if has_fresh_headroom_short:
-                pivot_cross_bonus = 10
-                lvl_px = cam_s2 if (cam_s2 > 0 and prev_vwap >= cam_s2 > curr_vwap) else std_s2
-                std_pivot_tag = f"Pivot P->S2 (₹{lvl_px:,.1f})"
+        pass
 
     # 6b. 5-Minute ADX + Supertrend Momentum Confirmation
     adx_st_bonus = 0
@@ -1812,9 +1790,13 @@ def _scan_ai_sniper_setups_impl(
         max_l_930 = max(pct_930, pct_open_930)
         min_s_930 = min(pct_930, pct_open_930)
         d_ema20 = float(levels.get("daily_ema20") or 0.0)
+        d_trend = int(levels.get("daily_trend") or 0)
+        t1_pos = ((pdc_p - pdl_p) / max(0.01, pdh_p - pdl_p)) if (pdh_p > pdl_p and pdc_p > 0) else 0.5
+        lvp_daily_long_ok = (d_trend >= 0) and (d_ema20 <= 0 or pdc_p > d_ema20) and (t1_pos >= 0.40)
+        lvp_daily_short_ok = (d_trend <= 0) and (d_ema20 <= 0 or pdc_p < d_ema20) and (t1_pos <= 0.60)
         lvp_bias = (
-            "LONG" if (0.75 <= max_l_930 < 2.8 and abs(pct_open_930) < 2.8)
-            else ("SHORT" if (-2.8 < min_s_930 <= -0.75 and abs(pct_open_930) < 2.8) else None)
+            "LONG" if (lvp_daily_long_ok and 0.80 <= max_l_930 < 2.5 and abs(pct_open_930) < 2.5)
+            else ("SHORT" if (lvp_daily_short_ok and -2.5 < min_s_930 <= -0.80 and abs(pct_open_930) < 2.5) else None)
         )
         pending_lvp = None  # (entry, sl, vwap_ok)
         if lvp_bias and len(full_df) >= 3:
@@ -1950,26 +1932,22 @@ def _scan_ai_sniper_setups_impl(
             chasing_extended = bool(bar_rng_pct >= 1.5 or move_open_pct >= 2.5 or (not allow_gap_over_3pct and move_pdc_pct >= 3.0))
 
             cands: list[tuple[str, str, float | None, float | None]] = []
-            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or pivot_lp_l or p_to_r2 or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (ce_sqz or pe_def or od_l or stair_l or (contr_bo_l and base_hold_l and sym_rf >= 1.5)):
                 tt = (
                     "Call Wall Squeeze" if ce_sqz
                     else ("Put Wall Defense" if pe_def
-                    else ("Pivot Launchpad P↔R2" if pivot_lp_l
-                    else ("Pivot P→R2 (VWAP)" if p_to_r2
                     else ("5M Open-Drive" if od_l
                     else ("Early Staircase Momentum" if stair_l
-                    else "Contraction Breakout")))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("LONG", tt, None, None))
-            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or pivot_lp_s or p_to_s2 or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
+            if c >= min_ltp and not chasing_extended and t <= 12 and (pe_sqz or ce_def or od_s or stair_s or (contr_bo_s and base_hold_s and sym_rf >= 1.5)):
                 tt = (
                     "Put Wall Squeeze" if pe_sqz
                     else ("Call Wall Defense" if ce_def
-                    else ("Pivot Launchpad P↔S2" if pivot_lp_s
-                    else ("Pivot P→S2 (VWAP)" if p_to_s2
                     else ("5M Open-Drive" if od_s
                     else ("Early Staircase Momentum" if stair_s
-                    else "Contraction Breakout")))))
+                    else "Contraction Breakout")))
                 )
                 cands.append(("SHORT", tt, None, None))
             if lvp_hit is not None:
@@ -2016,7 +1994,7 @@ def _scan_ai_sniper_setups_impl(
                 ent_px = ov_entry if ov_entry is not None else c
                 wall_px = (h if direction == "LONG" else l) if tt == "Lowest-Vol Pullback" else ent_px
                 room_req = 0.50 if tt == "Lowest-Vol Pullback" else 0.80
-                if tt != "Lowest-Vol Pullback" and _has_htf_wall_ahead(levels, direction, wall_px, min_room_pct=room_req):
+                if _has_htf_wall_ahead(levels, direction, wall_px, min_room_pct=room_req):
                     continue
                 ai_res = score_setup_confluence(sub_df, t, levels, direction, mb)
                 base_sc = int(ai_res["confluence_score"])
