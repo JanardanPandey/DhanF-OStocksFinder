@@ -1255,7 +1255,7 @@
       if (!data) {
         data = await api(url);
         state.liqCache[url] = { ts: Date.now(), data };
-      } else if (Date.now() - cachedLiq.ts > 60000) {
+      } else if (Date.now() - cachedLiq.ts > 12000) {
         api(url).then((fresh) => {
           state.liqCache[url] = { ts: Date.now(), data: fresh };
         }).catch(() => {});
@@ -1474,7 +1474,7 @@
       if (!forceRefresh && cached) {
         data = cached.data;
         // Stale-while-revalidate: render instantly from cache; refresh silently in background if >= 60s old
-        if (Date.now() - cached.ts >= 60000 && !state._aiRefreshing?.[cacheKey]) {
+        if (Date.now() - cached.ts >= 12000 && !state._aiRefreshing?.[cacheKey]) {
           state._aiRefreshing = state._aiRefreshing || {};
           state._aiRefreshing[cacheKey] = true;
           const bgUrl = selectedDate
@@ -1759,7 +1759,7 @@
       if (!data) {
         data = await api(url);
         state.liqCache[url] = { ts: Date.now(), data };
-      } else if (Date.now() - cachedLiq.ts > 60000) {
+      } else if (Date.now() - cachedLiq.ts > 12000) {
         api(url).then((fresh) => {
           state.liqCache[url] = { ts: Date.now(), data: fresh };
         }).catch(() => {});
@@ -2084,7 +2084,7 @@
       if (!data) {
         data = await api(url);
         state.liqCache[url] = { ts: Date.now(), data };
-      } else if (Date.now() - cachedLiq.ts > 60000) {
+      } else if (Date.now() - cachedLiq.ts > 12000) {
         api(url).then((fresh) => {
           state.liqCache[url] = { ts: Date.now(), data: fresh };
         }).catch(() => {});
@@ -3639,20 +3639,30 @@
       loadUniverse(),
     ]);
 
-    // Periodic Live Liquidity & AI Radar Poller (every 18 seconds)
+    // Periodic Live All-Tab Auto-Refresher (every 15 seconds during active viewing)
     setInterval(async () => {
+      if (document.visibilityState === 'hidden') return;
       try {
-        // Auto-refresh liquidity & AI radar in live market if viewing default / latest date
-        const dateSel = document.getElementById('liquidity-date-select');
-        const defaultDate = dateSel?.options[0]?.value;
-        if (!dateSel || !dateSel.value || dateSel.value === defaultDate || !state.userSelectedLiquidityDate) {
-          await loadLiquidityRadar();
-          await loadAiConfluenceRadar();
+        const tasks = [refreshHealth()];
+        const liqSel = document.getElementById('liquidity-date-select');
+        const liqDef = liqSel?.options[0]?.value;
+        if (!liqSel || !liqSel.value || liqSel.value === liqDef || !state.userSelectedLiquidityDate) {
+          tasks.push(loadLiquidityRadar(), loadAiConfluenceRadar());
         }
+        if (!state.userSelectedTfDate) {
+          tasks.push(loadTradeFinderRadar(), loadSectorPulseRadar());
+        }
+        if (!state.userSelectedCoilDate) {
+          tasks.push(loadCoilRadar());
+        }
+        if (!state.userSelectedSmDate) {
+          tasks.push(loadSmartMoneyRadar());
+        }
+        await Promise.allSettled(tasks);
       } catch {
         // silent background check
       }
-    }, 18000);
+    }, 15000);
 
     // Auto refresh MTM when positions exist
     setInterval(async () => {

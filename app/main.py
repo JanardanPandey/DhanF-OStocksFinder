@@ -151,7 +151,7 @@ async def _live_5m_candle_sync_loop() -> None:
                                 await asyncio.sleep(4.5)
         except Exception as exc:
             log_app_error("live_5m_sync", "Live 5m candle sync loop", exc)
-        await asyncio.sleep(30)
+        await asyncio.sleep(15 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 60)
 
 
 async def _radar_prewarm_loop() -> None:
@@ -201,7 +201,7 @@ async def _radar_prewarm_loop() -> None:
                 await asyncio.to_thread(db.set_job_state, "radar_worker_max_ts", str(max_ts))
         except Exception as exc:
             log_app_error("radar_prewarm", "Pre-warming HTF/AI/TradeFinder/Coil/SmartMoney caches", exc)
-        await asyncio.sleep(30 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 300)
+        await asyncio.sleep(15 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 300)
 
 
 async def _auto_retrain_loop() -> None:
