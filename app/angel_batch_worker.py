@@ -20,6 +20,7 @@ class AngelBatchCandleWorker:
         self._trade_date: str = ""
         self._bars: dict[str, dict[str, Any]] = {}
         self._prev_cum_vol: dict[str, float] = {}
+        self.last_quotes: dict[str, dict[str, Any]] = {}
         self.last_run_at: str | None = None
         self.last_symbol_count: int = 0
 
@@ -28,6 +29,7 @@ class AngelBatchCandleWorker:
             self._trade_date = today_str
             self._bars.clear()
             self._prev_cum_vol.clear()
+            self.last_quotes.clear()
 
     async def poll_and_persist(self, symbols: list[str]) -> dict[str, Any]:
         """Fetch quotes in batches of 50 from AngelOne, update 5m & 1D bars in a single SQLite txn."""
@@ -117,6 +119,7 @@ class AngelBatchCandleWorker:
                 )
 
         if quotes_for_breadth:
+            self.last_quotes = quotes_for_breadth
             try:
                 compute_market_breadth(quotes_for_breadth, source="live_angel")
             except Exception as exc:

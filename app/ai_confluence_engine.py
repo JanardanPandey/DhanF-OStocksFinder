@@ -1806,7 +1806,7 @@ def _scan_ai_sniper_setups_impl(
             cv3 = df3["volume"].cumsum()
             cvp3 = (df3["volume"] * (df3["high"] + df3["low"] + df3["close"]) / 3.0).cumsum()
             cw2_ = float((cvp3 / cv3.replace(0, 1.0)).iloc[2])
-            is_opp2 = (c2_ < o2_) if lvp_bias == "LONG" else (c2_ > o2_)
+            is_opp2 = (c2_ <= o2_ * 1.0005) if lvp_bias == "LONG" else (c2_ >= o2_ * 0.9995)
             qr2 = (h2_ - l2_) / max(0.01, c2_) * 100.0
             if 0 < v2_ <= min_day_vol and is_opp2 and qr2 <= 1.0:
                 pending_lvp = (
@@ -1865,7 +1865,7 @@ def _scan_ai_sniper_setups_impl(
                 bar_v = float(bar["volume"])
                 if 0 < bar_v < min_day_vol:
                     min_day_vol = bar_v
-                    is_opp = (c < o) if lvp_bias == "LONG" else (c > o)
+                    is_opp = (c <= o * 1.0005) if lvp_bias == "LONG" else (c >= o * 0.9995)
                     if is_opp and ((h - l) / max(0.01, c) * 100.0 <= 0.70):
                         ent_lvp = h if lvp_bias == "LONG" else l
                         sl_lvp = l if lvp_bias == "LONG" else h

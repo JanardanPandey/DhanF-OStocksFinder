@@ -94,6 +94,9 @@ async def _live_5m_candle_sync_loop() -> None:
     tz_ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
     dhan_sem = asyncio.Semaphore(4)
     rr_offset = 0
+    ao_backfilled_date = ""
+    ao_backfilled_syms: set[str] = set()
+    last_ao_hist_ts = 0.0
 
     async def _sync_one_dhan(sym: str) -> None:
         async with dhan_sem:
@@ -130,11 +133,31 @@ async def _live_5m_candle_sync_loop() -> None:
                         except Exception as exc:
                             log_app_error("angel_batch_worker", "50-batch live 5m/1D candle poll", exc)
 
-                        # 2) Secondary: gentle 5-symbol rotating getCandleData backfill (4.5s spacing) for morning history
-                        if _time.monotonic() >= getattr(angel_client, "_candle_cooldown_until", 0.0):
-                            rot_slice = [syms[(rr_offset + i) % len(syms)] for i in range(min(5, len(syms)))]
-                            rr_offset = (rr_offset + 5) % len(syms)
-                            for s in rot_slice:
+                        # 2) Secondary: mover-prioritized getCandleData backfill (every ~18s) so morning movers
+                        # get exact exchange OHLCV in minutes, then remaining stocks fill in for EOD AI training.
+                        today_str = now_ist.date().isoformat()
+                        if ao_backfilled_date != today_str:
+                            ao_backfilled_date = today_str
+                            ao_backfilled_syms.clear()
+
+                        now_mono = _time.monotonic()
+                        if now_mono >= getattr(angel_client, "_candle_cooldown_until", 0.0) and (now_mono - last_ao_hist_ts) >= 18.0:
+                            last_ao_hist_ts = now_mono
+                            q_map = getattr(angel_batch_worker, "last_quotes", {}) or {}
+                            pending = [s for s in syms if s not in ao_backfilled_syms]
+                            if not pending:
+                                ao_backfilled_syms.clear()
+                                pending = list(syms)
+                            # Prioritize highest intraday movers first
+                            pending.sort(
+                                key=lambda s: (
+                                    abs(float((q_map.get(s) or {}).get("last_price") or 0.0) - float((q_map.get(s) or {}).get("open") or 1.0))
+                                    / max(0.01, float((q_map.get(s) or {}).get("open") or 1.0))
+                                ),
+                                reverse=True,
+                            )
+                            batch_syms = pending[:4]
+                            for s in batch_syms:
                                 if not is_market_hours(start_hhmm=915, end_hhmm=1535):
                                     break
                                 if _time.monotonic() < getattr(angel_client, "_candle_cooldown_until", 0.0):
@@ -144,6 +167,7 @@ async def _live_5m_candle_sync_loop() -> None:
                                         dhan_client.get_candles(s, "5m", lookback_bars=80, use_cache=False),
                                         timeout=16.0,
                                     )
+                                    ao_backfilled_syms.add(s)
                                 except Exception as exc:
                                     log_app_error("live_5m_sync", f"Fetch 5m candles for {s}", exc)
                                     if "cooldown" in str(exc).lower() or "rate" in str(exc).lower():
@@ -151,7 +175,7 @@ async def _live_5m_candle_sync_loop() -> None:
                                 await asyncio.sleep(4.5)
         except Exception as exc:
             log_app_error("live_5m_sync", "Live 5m candle sync loop", exc)
-        await asyncio.sleep(15 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 60)
+        await asyncio.sleep(6 if is_market_hours(start_hhmm=915, end_hhmm=1535) else 60)
 
 
 async def _radar_prewarm_loop() -> None:
