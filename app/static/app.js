@@ -2883,7 +2883,7 @@
       dateSel.innerHTML = data.available_dates.map((d) => `<option value="${escapeHtml(d)}"${d === cur ? ' selected' : ''}>${escapeHtml(d)}</option>`).join('');
     }
 
-    const modeFilter = document.getElementById('sm-mode-filter')?.value || 'COIL_ALIGNED';
+    const modeFilter = document.getElementById('sm-mode-filter')?.value || 'ALL';
     const secOnly = document.getElementById('sm-sec-only')?.checked ?? true;
 
     let rows = data.signals || [];
