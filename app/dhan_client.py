@@ -72,10 +72,12 @@ class DhanClient:
 
     def __init__(self) -> None:
         # Dedicated DhanHQ v2 rate-limit controls (separate from AngelOne SmartAPI)
-        self._dhan_sem = asyncio.Semaphore(4)
+        self._dhan_sem = asyncio.Semaphore(2)
         self._sem = self._dhan_sem
         self._dhan_rate_lock = asyncio.Lock()
         self._last_dhan_call: float = 0.0
+        self._dhan_feed_lock = asyncio.Lock()
+        self._last_dhan_feed_call: float = 0.0
         self._dhan_cooldown_until: float = 0.0
 
         # Dedicated AngelOne fallback concurrency cap (pacing & cooldown live in AngelOneClient)
@@ -85,13 +87,21 @@ class DhanClient:
         self._auth_ok: bool | None = None
         self._last_auth_check: float = 0.0
 
-    async def _pace_dhan(self, min_interval: float = 0.12) -> None:
+    async def _pace_dhan(self, min_interval: float = 0.24) -> None:
         async with self._dhan_rate_lock:
             now = time.monotonic()
             wait = min_interval - (now - self._last_dhan_call)
             if wait > 0:
                 await asyncio.sleep(wait)
             self._last_dhan_call = time.monotonic()
+
+    async def _pace_dhan_feed(self, min_interval: float = 1.05) -> None:
+        async with self._dhan_feed_lock:
+            now = time.monotonic()
+            wait = min_interval - (now - self._last_dhan_feed_call)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_dhan_feed_call = time.monotonic()
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -382,58 +392,63 @@ class DhanClient:
         sec_id = str(inst["equity_security_id"])
 
         async with self._dhan_sem:
-            await self._pace_dhan(0.12)
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
-                    if timeframe == "1D":
-                        from_dt = (now_ist - timedelta(days=max(365, lookback_bars * 2))).strftime("%Y-%m-%d")
-                        to_dt = now_ist.strftime("%Y-%m-%d")
-                        resp = await client.post(
-                            f"{DHAN_API_BASE}/charts/historical",
-                            headers=self._headers(),
-                            json={
-                                "securityId": sec_id,
-                                "exchangeSegment": "NSE_EQ",
-                                "instrument": "EQUITY",
-                                "expiryCode": 0,
-                                "oi": True,
-                                "fromDate": from_dt,
-                                "toDate": to_dt,
-                            },
-                        )
-                    else:
-                        tf_map = {"5m": "5", "15m": "15", "1h": "60"}
-                        interval = tf_map.get(timeframe, "15")
-                        days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else 75)
-                        from_dt = (now_ist - timedelta(days=days_back)).strftime("%Y-%m-%d 09:15:00")
-                        to_dt = now_ist.strftime("%Y-%m-%d %H:%M:%S")
-                        resp = await client.post(
-                            f"{DHAN_API_BASE}/charts/intraday",
-                            headers=self._headers(),
-                            json={
-                                "securityId": sec_id,
-                                "exchangeSegment": "NSE_EQ",
-                                "instrument": "EQUITY",
-                                "interval": interval,
-                                "oi": True,
-                                "fromDate": from_dt,
-                                "toDate": to_dt,
-                            },
-                        )
+            for attempt in range(2):
+                await self._pace_dhan(0.24)
+                try:
+                    async with httpx.AsyncClient(timeout=15.0) as client:
+                        if timeframe == "1D":
+                            from_dt = (now_ist - timedelta(days=max(365, lookback_bars * 2))).strftime("%Y-%m-%d")
+                            to_dt = now_ist.strftime("%Y-%m-%d")
+                            resp = await client.post(
+                                f"{DHAN_API_BASE}/charts/historical",
+                                headers=self._headers(),
+                                json={
+                                    "securityId": sec_id,
+                                    "exchangeSegment": "NSE_EQ",
+                                    "instrument": "EQUITY",
+                                    "expiryCode": 0,
+                                    "oi": True,
+                                    "fromDate": from_dt,
+                                    "toDate": to_dt,
+                                },
+                            )
+                        else:
+                            tf_map = {"5m": "5", "15m": "15", "1h": "60"}
+                            interval = tf_map.get(timeframe, "15")
+                            days_back = 18 if timeframe == "5m" else (35 if timeframe == "15m" else 75)
+                            from_dt = (now_ist - timedelta(days=days_back)).strftime("%Y-%m-%d 09:15:00")
+                            to_dt = now_ist.strftime("%Y-%m-%d %H:%M:%S")
+                            resp = await client.post(
+                                f"{DHAN_API_BASE}/charts/intraday",
+                                headers=self._headers(),
+                                json={
+                                    "securityId": sec_id,
+                                    "exchangeSegment": "NSE_EQ",
+                                    "instrument": "EQUITY",
+                                    "interval": interval,
+                                    "oi": True,
+                                    "fromDate": from_dt,
+                                    "toDate": to_dt,
+                                },
+                            )
 
-                    if resp.status_code == 401:
-                        self._auth_ok = False
-                        self._last_auth_error = "DH-901: Token invalid or expired"
-                        return pd.DataFrame()
-                    if resp.status_code == 429:
-                        self._dhan_cooldown_until = time.monotonic() + 15.0
-                        return pd.DataFrame()
-                    if resp.status_code != 200:
-                        return pd.DataFrame()
-                    data = resp.json()
-                    return self._parse_dhan_ohlcv(data)
-            except Exception:
-                return pd.DataFrame()
+                        if resp.status_code == 401:
+                            self._auth_ok = False
+                            self._last_auth_error = "DH-901: Token invalid or expired"
+                            return pd.DataFrame()
+                        if resp.status_code == 429:
+                            if attempt == 0:
+                                await asyncio.sleep(1.1)
+                                continue
+                            self._dhan_cooldown_until = time.monotonic() + 10.0
+                            return pd.DataFrame()
+                        if resp.status_code != 200:
+                            return pd.DataFrame()
+                        data = resp.json()
+                        return self._parse_dhan_ohlcv(data)
+                except Exception:
+                    return pd.DataFrame()
+            return pd.DataFrame()
 
     @staticmethod
     def _parse_dhan_ohlcv(data: dict[str, Any]) -> pd.DataFrame:
@@ -468,6 +483,7 @@ class DhanClient:
                     sec_map[int(inst["equity_security_id"])] = sym.upper()
             if sec_map:
                 try:
+                    await self._pace_dhan_feed(1.05)
                     async with httpx.AsyncClient(timeout=10.0) as client:
                         resp = await client.post(
                             f"{DHAN_API_BASE}/marketfeed/ltp",
@@ -542,6 +558,7 @@ class DhanClient:
                         # 1) Primary bulk fetch via /marketfeed/ohlc (allows up to 1000 instruments in 1 call, zero 429)
                         for start in range(0, len(sec_ids), 1000):
                             chunk = sec_ids[start : start + 1000]
+                            await self._pace_dhan_feed(1.05)
                             resp = await client.post(
                                 f"{DHAN_API_BASE}/marketfeed/ohlc",
                                 headers=self._headers(),
